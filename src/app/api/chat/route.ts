@@ -19,6 +19,12 @@ import {
   normaliseMimeType,
   validateAttachment,
 } from "@/lib/attachments";
+import {
+  createRateLimiter,
+  evaluateOrigin,
+  getClientKey,
+  loadGuardConfig,
+} from "@/lib/server/requestGuard";
 
 /** Guards against someone sending a huge payload to burn through credits. */
 const MAX_MESSAGES = 40;
@@ -30,6 +36,79 @@ const MAX_BASE64_LENGTH = Math.ceil(MAX_FILE_BYTES * 1.37) + 1024;
 
 function badRequest(message: string): Response {
   return Response.json({ error: message }, { status: 400 });
+}
+
+/** Shared across requests so the counters survive between calls. */
+const guardConfig = loadGuardConfig(process.env);
+
+const limiter = createRateLimiter({
+  perClient: guardConfig.perClientPerMinute,
+  global: guardConfig.globalPerMinute,
+});
+
+function rateLimitHeaders(
+  decision: { limit: number; remaining: number; resetAt: number },
+): Record<string, string> {
+  const retryAfterSeconds = Math.max(1, Math.ceil((decision.resetAt - Date.now()) / 1000));
+
+  return {
+    "X-RateLimit-Limit": String(decision.limit),
+    "X-RateLimit-Remaining": String(Math.max(0, decision.remaining)),
+    "X-RateLimit-Reset": String(Math.ceil(decision.resetAt / 1000)),
+    "Retry-After": String(retryAfterSeconds),
+  };
+}
+
+/**
+ * Blocks a request before any work happens, so a rejected caller can never
+ * reach Gemini and therefore can never spend the API key.
+ *
+ * Returns the decision either way, so successful responses can still report
+ * how much headroom the caller has left.
+ */
+function guard(request: Request): {
+  blocked: Response | null;
+  decision: { limit: number; remaining: number; resetAt: number };
+} {
+  const originDecision = evaluateOrigin({
+    origin: request.headers.get("origin"),
+    host: request.headers.get("host"),
+    config: guardConfig,
+  });
+
+  if (!originDecision.allowed) {
+    return {
+      blocked: Response.json(
+        { error: "This origin is not allowed to use the Supreme AI API." },
+        { status: 403 },
+      ),
+      decision: { limit: 0, remaining: 0, resetAt: Date.now() },
+    };
+  }
+
+  const decision = limiter.check(getClientKey(request.headers));
+
+  if (!decision.allowed) {
+    // Logged without any client-supplied payload, so nothing sensitive lands here.
+    console.warn(
+      `[Supreme AI] Rate limit hit (${decision.scope}) for a client on /api/chat.`,
+    );
+
+    return {
+      blocked: Response.json(
+        {
+          error:
+            decision.scope === "global"
+              ? "Supreme AI is receiving too many requests from everyone right now. Please try again shortly."
+              : "You are sending messages too quickly. Please wait a moment and try again.",
+        },
+        { status: 429, headers: rateLimitHeaders(decision) },
+      ),
+      decision,
+    };
+  }
+
+  return { blocked: null, decision };
 }
 
 /** Validates the request body and returns a clean list of turns, or null. */
@@ -168,6 +247,12 @@ function parseModel(body: unknown): string | Response | undefined {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  // Cheapest possible rejection first: nothing below runs for a blocked caller,
+  // so a throttled request costs no API call.
+  const { blocked, decision } = guard(request);
+
+  if (blocked) return blocked;
+
   let body: unknown;
 
   try {
@@ -197,7 +282,7 @@ export async function POST(request: Request): Promise<Response> {
   try {
     const reply = await generateSupremeReply(parsed, attachment ?? undefined, model);
 
-    return Response.json({ reply });
+    return Response.json({ reply }, { headers: rateLimitHeaders(decision) });
   } catch (error) {
     if (error instanceof GeminiConfigurationError) {
       // The key is missing. Say exactly what to do, without leaking a secret.
