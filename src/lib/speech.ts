@@ -11,6 +11,8 @@
  * rather than throwing.
  */
 
+import { analyseScript, type ScriptId } from "@/lib/ai/language";
+
 /** Minimal shape of a recognition result entry. */
 interface SpeechRecognitionAlternativeLike {
   readonly transcript: string;
@@ -131,6 +133,143 @@ export function describeSpeechError(error: string): string {
     default:
       return `Voice input failed (${error}).`;
   }
+}
+
+/**
+ * Voice-language hints per writing system.
+ *
+ * The browser cannot tell us which language a piece of text is, but we can
+ * tell which SCRIPT it uses, and that is enough to pick a voice that can
+ * actually pronounce it. Only scripts with a small set of obvious languages
+ * are listed; Latin and Cyrillic span too many languages to guess, so they are
+ * deliberately absent and fall back to the default voice.
+ */
+const SCRIPT_VOICE_HINTS: Partial<Record<ScriptId, readonly string[]>> = {
+  devanagari: ["hi-IN", "mr-IN", "ne-NP", "mai-IN"],
+  bengali: ["bn-IN", "bn-BD"],
+  gurmukhi: ["pa-IN"],
+  gujarati: ["gu-IN"],
+  oriya: ["or-IN"],
+  tamil: ["ta-IN", "ta-LK"],
+  telugu: ["te-IN"],
+  kannada: ["kn-IN"],
+  malayalam: ["ml-IN"],
+  sinhala: ["si-LK"],
+  thai: ["th-TH"],
+  lao: ["lo-LA"],
+  tibetan: ["bo-CN", "bo-IN"],
+  myanmar: ["my-MM"],
+  khmer: ["km-KH"],
+  georgian: ["ka-GE"],
+  armenian: ["hy-AM"],
+  hebrew: ["he-IL"],
+  arabic: ["ar-SA", "ar-EG", "ar-AE"],
+  syriac: ["syr", "syr-SY"],
+  thaana: ["dv-MV"],
+  ethiopic: ["am-ET"],
+  cherokee: ["chr-US"],
+  greek: ["el-GR"],
+  hangul: ["ko-KR"],
+  kana: ["ja-JP"],
+  han: ["zh-CN", "zh-TW", "zh-HK"],
+  bopomofo: ["zh-TW"],
+};
+
+/** Friendly names used in the "no voice installed" warning. */
+const SCRIPT_DISPLAY_NAMES: Partial<Record<ScriptId, string>> = {
+  devanagari: "Hindi or Marathi",
+  bengali: "Bengali",
+  gurmukhi: "Punjabi",
+  gujarati: "Gujarati",
+  oriya: "Odia",
+  tamil: "Tamil",
+  telugu: "Telugu",
+  kannada: "Kannada",
+  malayalam: "Malayalam",
+  sinhala: "Sinhala",
+  thai: "Thai",
+  lao: "Lao",
+  tibetan: "Tibetan",
+  myanmar: "Burmese",
+  khmer: "Khmer",
+  georgian: "Georgian",
+  armenian: "Armenian",
+  hebrew: "Hebrew",
+  arabic: "Arabic",
+  syriac: "Syriac",
+  thaana: "Dhivehi",
+  ethiopic: "Amharic",
+  cherokee: "Cherokee",
+  greek: "Greek",
+  hangul: "Korean",
+  kana: "Japanese",
+  han: "Chinese",
+  bopomofo: "Chinese",
+};
+
+export interface VoiceMatch {
+  /** Best available voice, or undefined to let the browser choose. */
+  voice: SpeechSynthesisVoice | undefined;
+  /** Script detected in the text, when one was. */
+  script: ScriptId | null;
+  /**
+   * False only when we positively know no installed voice can read this text.
+   * Stays true for Latin/Cyrillic text, where we cannot tell.
+   */
+  installed: boolean;
+  /** Human label for the missing voice, e.g. "Tamil". */
+  missingLabel: string | null;
+}
+
+/**
+ * Chooses an installed voice that matches the script of `text`.
+ *
+ * Without this, asking a question in Hindi and reading the answer aloud uses an
+ * English voice, which has no sound for Devanagari and produces silence.
+ */
+export function findVoiceForText(
+  text: string,
+  voices: SpeechSynthesisVoice[],
+): VoiceMatch {
+  const profile = analyseScript(text);
+  const script = profile.dominant;
+
+  if (!script) {
+    return { voice: undefined, script: null, installed: true, missingLabel: null };
+  }
+
+  const hints = SCRIPT_VOICE_HINTS[script];
+
+  // Latin and Cyrillic land here: too many languages to infer, so trust the
+  // browser default rather than guessing wrong.
+  if (!hints) {
+    return { voice: undefined, script, installed: true, missingLabel: null };
+  }
+
+  const voice = voices.find((candidate) => {
+    const lang = candidate.lang.toLowerCase().replace("_", "-");
+    return hints.some((hint) => lang === hint.toLowerCase() || lang.startsWith(`${hint.toLowerCase()}-`));
+  });
+
+  if (voice) {
+    return { voice, script, installed: true, missingLabel: null };
+  }
+
+  // Some systems expose a regional variant we did not list (for example
+  // hi-IN versus hi-IN-x-...). Fall back to the bare language subtag.
+  const byLanguage = voices.find((candidate) => {
+    const lang = candidate.lang.toLowerCase().replace("_", "-");
+    return hints.some((hint) => lang.split("-")[0] === hint.toLowerCase().split("-")[0]);
+  });
+
+  return byLanguage
+    ? { voice: byLanguage, script, installed: true, missingLabel: null }
+    : {
+        voice: undefined,
+        script,
+        installed: false,
+        missingLabel: SCRIPT_DISPLAY_NAMES[script] ?? "that language",
+      };
 }
 
 /** Joins base text and a spoken fragment without doubling spaces. */

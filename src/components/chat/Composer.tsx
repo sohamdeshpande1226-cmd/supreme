@@ -208,10 +208,21 @@ export function Composer({
           )}
         </div>
 
+        {/* Errors must be visible on phones, which have no hover tooltip. The
+            previous version only rendered this while listening, so a denied
+            microphone showed nothing at all. */}
+        {speech.error && !speech.isListening && (
+          <p
+            role="alert"
+            className="mt-2.5 text-center text-[11px] leading-relaxed text-red-400"
+          >
+            {speech.error}
+          </p>
+        )}
+
         {speech.isListening && (
           <p className="mt-2.5 text-center text-[11px] text-red-400">
             Listening... speak now, then press the stop button.
-            {speech.error ? ` ${speech.error}` : ""}
           </p>
         )}
 

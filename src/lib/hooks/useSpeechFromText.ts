@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isSpeechSynthesisSupported } from "@/lib/speech";
+import { findVoiceForText, isSpeechSynthesisSupported } from "@/lib/speech";
 
 /** Loads the browser's voice list, which arrives asynchronously in Chrome. */
 export function useSpeechVoices(): SpeechSynthesisVoice[] {
@@ -41,6 +41,14 @@ interface UseSpeechReturn {
   speak: (id: string, text: string) => void;
   stop: () => void;
   toggle: (id: string, text: string) => void;
+  /**
+   * Set when the last `speak` call had no installed voice able to read the
+   * text, for example no Hindi voice on a machine that only has English ones.
+   * The UI shows this instead of pretending the reply was spoken.
+   */
+  unavailableReason: string | null;
+  /** Clears `unavailableReason` once it has been shown. */
+  clearUnavailable: () => void;
 }
 
 /**
@@ -54,6 +62,7 @@ export function useSpeechSynthesisUtterance({
 }: UseSpeechOptions): UseSpeechReturn {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [unavailableReason, setUnavailableReason] = useState<string | null>(null);
   const isSupported = isSpeechSynthesisSupported();
 
   const voices = useSpeechVoices();
@@ -98,10 +107,30 @@ export function useSpeechSynthesisUtterance({
 
       const utterance = new SpeechSynthesisUtterance(text);
 
-      const chosen = voiceURI === "auto" ? undefined : voices.find((v) => v.voiceURI === voiceURI);
-      if (chosen) {
-        utterance.voice = chosen;
-        utterance.lang = chosen.lang;
+      // A user-picked voice wins. Otherwise match the voice to the script of
+      // the text, so Hindi is not read by an English voice (which is silent).
+      const picked = voiceURI === "auto" ? undefined : voices.find((v) => v.voiceURI === voiceURI);
+
+      if (picked) {
+        utterance.voice = picked;
+        utterance.lang = picked.lang;
+        setUnavailableReason(null);
+      } else {
+        const match = findVoiceForText(text, voices);
+
+        if (match.voice) {
+          utterance.voice = match.voice;
+          utterance.lang = match.voice.lang;
+          setUnavailableReason(null);
+        } else {
+          // No voice for this script. Say so plainly instead of speaking noise.
+          utterance.lang = match.script === "han" ? "zh-CN" : "";
+          setUnavailableReason(
+            match.installed
+              ? null
+              : `This device has no ${match.missingLabel} voice installed, so that reply cannot be read aloud.`,
+          );
+        }
       }
 
       const finish = () => {
@@ -143,8 +172,28 @@ export function useSpeechSynthesisUtterance({
     [speak, speakingId, stop],
   );
 
+  const clearUnavailable = useCallback(() => setUnavailableReason(null), []);
+
   return useMemo(
-    () => ({ isSpeaking, isSupported, speakingId, speak, stop, toggle }),
-    [isSpeaking, isSupported, speak, speakingId, stop, toggle],
+    () => ({
+      isSpeaking,
+      isSupported,
+      speakingId,
+      speak,
+      stop,
+      toggle,
+      unavailableReason,
+      clearUnavailable,
+    }),
+    [
+      clearUnavailable,
+      isSpeaking,
+      isSupported,
+      speak,
+      speakingId,
+      stop,
+      toggle,
+      unavailableReason,
+    ],
   );
 }

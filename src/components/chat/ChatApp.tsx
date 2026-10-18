@@ -49,6 +49,8 @@ export function ChatApp() {
   const [isPluginsOpen, setPluginsOpen] = useState(false);
   const [isGenerating, setGenerating] = useState(false);
   const [isVoiceModeOpen, setVoiceModeOpen] = useState(false);
+  const [handsFree, setHandsFree] = useState(false);
+  const [autoSpeak, setAutoSpeak] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -62,12 +64,27 @@ export function ChatApp() {
   // Reading replies aloud. One at a time, so audio never overlaps.
   const speechOut = useSpeechSynthesisUtterance({ voiceURI: settings.speechVoiceURI });
 
+  // Lets the speech callback above reach the current speech object without
+  // rebuilding the recognition hook on every speaking state change.
+  const speechOutRef = useRef(speechOut);
+  useEffect(() => {
+    speechOutRef.current = speechOut;
+  }, [speechOut]);
+
   // Speech input writes into the same draft the keyboard uses.
   const speechIn = useSpeechToText({
     value: draft,
     onChange: setDraft,
     language: settings.speechInputLanguage,
     disabled: isGenerating,
+    continuous: handsFree,
+    onSpeechDetected: () => {
+      // Tap-free interruption: if the user starts talking over the reply,
+      // stop reading it so they can be heard.
+      if (speechOutRef.current?.isSpeaking) {
+        speechOutRef.current.stop();
+      }
+    },
   });
 
   const sortedChats = useMemo(
@@ -117,6 +134,9 @@ export function ChatApp() {
   const handleSelectChat = useCallback((id: string) => setSelectedChatId(id), []);
 
   function handleNewChat() {
+    // Release the microphone so speech does not land in the fresh chat.
+    speechIn.stop();
+    speechOut.stop();
     setSelectedChatId(null);
     setDraft("");
     setSearchQuery("");
@@ -152,6 +172,41 @@ export function ChatApp() {
 
   function handleModelChange(modelId: string) {
     updateSettings({ model: modelId });
+  }
+
+  /**
+   * Leaving voice mode must release the microphone. The hook lives in this
+   * component, which never unmounts, so its own cleanup never runs and the
+   * recognition would otherwise stay hot with no visible UI.
+   */
+  function handleCloseVoiceMode() {
+    speechIn.stop();
+    speechOut.stop();
+    setVoiceModeOpen(false);
+  }
+
+  function handleToggleHandsFree() {
+    setHandsFree((current) => {
+      const next = !current;
+
+      // Restart recognition so the new setting takes effect straight away
+      // instead of waiting for the current session to end.
+      if (speechIn.isListening) {
+        speechIn.stop();
+        window.setTimeout(() => {
+          if (next) speechIn.start();
+        }, 120);
+      }
+
+      return next;
+    });
+  }
+
+  function handleToggleAutoSpeak() {
+    setAutoSpeak((current) => {
+      if (current) speechOut.stop();
+      return !current;
+    });
   }
 
   /** Cancels the reply currently being generated. */
@@ -276,6 +331,26 @@ export function ChatApp() {
           ? "error"
           : "idle";
 
+  /**
+   * Reads a finished reply aloud while voice mode is open.
+   *
+   * The id of the last spoken reply is remembered in a ref so a re-render
+   * never replays the same audio, and a cancelled generation never speaks.
+   */
+  const lastSpokenIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isVoiceModeOpen || !autoSpeak || isGenerating) return;
+
+    const last = activeChat?.messages[activeChat.messages.length - 1];
+
+    if (!last || last.role !== "assistant") return;
+    if (last.id === lastSpokenIdRef.current) return;
+
+    lastSpokenIdRef.current = last.id;
+    speechOut.speak(last.id, last.content);
+  }, [activeChat, autoSpeak, isGenerating, isVoiceModeOpen, speechOut]);
+
   const showRegenerateOn = (messageId: string) =>
     activeChat?.messages[activeChat.messages.length - 1]?.id === messageId;
 
@@ -393,13 +468,18 @@ export function ChatApp() {
         replyText={latestReply}
         isSpeechInputSupported={speechIn.isSupported}
         isSpeechOutputSupported={speechOut.isSupported}
-        onClose={() => setVoiceModeOpen(false)}
-        onStartListening={speechIn.start}
-        onStopListening={speechIn.stop}
-        onSpeakReply={() => speechOut.speak(latestReply, "voice-mode")}
+        isInsecure={speechIn.isInsecure}
+        handsFree={handsFree}
+        autoSpeak={autoSpeak}
+        unavailableReason={speechOut.unavailableReason}
+        onToggleListening={speechIn.toggle}
         onStopSpeaking={speechOut.stop}
+        onSpeakReply={() => speechOut.speak(latestReply, `replay-${latestReply.length}`)}
+        onToggleHandsFree={handleToggleHandsFree}
+        onToggleAutoSpeak={handleToggleAutoSpeak}
+        onClose={handleCloseVoiceMode}
         onSend={() => {
-          setVoiceModeOpen(false);
+          handleCloseVoiceMode();
           void handleSend(null);
         }}
       />
