@@ -115,6 +115,70 @@ body {
   animation: fade 200ms ease both;
 }
 
+/*
+  Floating popover for the header logo menu.
+
+  The node stays mounted so the closing transition can actually run —
+  unmounting it on click would cut the fade short. `visibility` is only
+  delayed on the way out, so once the fade has finished the popover also
+  leaves the tab order and the accessibility tree. The origin is the top
+  right, the corner nearest the logo, so it grows out of its trigger.
+*/
+.logo-popover {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-8px) scale(0.96);
+  transform-origin: top right;
+  transition:
+    opacity 150ms cubic-bezier(0.4, 0, 1, 1),
+    transform 150ms cubic-bezier(0.4, 0, 1, 1),
+    visibility 0s linear 150ms;
+}
+
+.logo-popover.is-open {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition:
+    opacity 220ms cubic-bezier(0.2, 0.7, 0.3, 1),
+    transform 220ms cubic-bezier(0.2, 0.7, 0.3, 1),
+    visibility 0s linear 0s;
+}
+
+/*
+  Silver accents for Creator Studio.
+
+  The gradients are neutral grey rather than tied to one theme, so the same
+  values read as brushed metal on the dark canvas and as soft chrome on the
+  light one. The chip's ink colour is pinned dark because the metal behind it
+  is always light.
+*/
+.silver-chip {
+  background-image: linear-gradient(135deg, #e9e9f1 0%, #9d9db1 48%, #dcdce6 100%);
+  color: #101017;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.14);
+}
+
+/* Hairline rule under the Creator Studio heading. */
+.silver-rule {
+  background-image: linear-gradient(90deg, transparent, #b9b9c8 50%, transparent);
+}
+
+/* Top edge highlight that appears when a tool card is hovered. */
+.card-sheen {
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(232, 232, 240, 0) 25%,
+    rgba(232, 232, 240, 0.92) 50%,
+    rgba(232, 232, 240, 0) 75%,
+    transparent 100%
+  );
+}
+
 /* Voice waveform bars, driven by the speaking/listening state. */
 @keyframes waveform {
   0%,
@@ -131,25 +195,45 @@ body {
   animation: waveform 900ms ease-in-out infinite;
 }
 
-/* Indeterminate shimmer used while the AI is preparing a reply. */
-@keyframes shimmer {
-  0% {
-    background-position: -200% 0;
-  }
+/*
+  Three-dot typing indicator shown while the AI prepares a reply.
+
+  Each dot lifts and brightens in turn. The delay between dots is set inline in
+  the component, which is what turns three identical loops into a wave.
+*/
+@keyframes typing-dot {
+  0%,
+  55%,
   100% {
-    background-position: 200% 0;
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  25% {
+    transform: translateY(-4px);
+    opacity: 1;
   }
 }
 
-.shimmer {
-  background-image: linear-gradient(
-    90deg,
-    var(--color-elevated) 0%,
-    var(--color-line-strong) 50%,
-    var(--color-elevated) 100%
-  );
-  background-size: 200% 100%;
-  animation: shimmer 1.4s linear infinite;
+.typing-dot {
+  background-color: var(--color-ink);
+  animation: typing-dot 1.2s ease-in-out infinite;
+}
+
+/*
+  Respect the operating system's reduced-motion setting as well as the app's
+  own toggle above. The dots simply hold their resting state instead of moving.
+*/
+@media (prefers-reduced-motion: reduce) {
+  .typing-dot {
+    animation: none;
+    opacity: 0.45;
+    transform: none;
+  }
+
+  .logo-popover,
+  .logo-popover.is-open {
+    transition: none;
+  }
 }
 
 /*
@@ -163,6 +247,17 @@ body {
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
   scroll-behavior: auto !important;
+}
+
+/*
+  The rule above shortens the popover's fade but leaves its `visibility`
+  delay at 150ms, which would keep the closed menu focusable for that long.
+  This clears the delay too. Higher specificity, so it wins on the longhand
+  the global rule does not set.
+*/
+[data-reduce-motion] .logo-popover,
+[data-reduce-motion] .logo-popover.is-open {
+  transition-delay: 0s;
 }
 
 /* Make keyboard focus clearly visible for keyboard users. */

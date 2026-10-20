@@ -27,7 +27,6 @@ export interface Settings {
   /** Model id from the allowlist in src/lib/ai/models.ts. */
   model: string;
   reduceMotion: boolean;
-  showSuggestions: boolean;
   sidebarCollapsed: boolean;
   /** BCP-47 code for speech to text, or "auto". */
   speechInputLanguage: string;
@@ -40,7 +39,6 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: "dark",
   model: DEFAULT_MODEL_ID,
   reduceMotion: false,
-  showSuggestions: true,
   sidebarCollapsed: false,
   speechInputLanguage: "auto",
   speechVoiceURI: "auto",
@@ -74,10 +72,6 @@ function normalise(value: unknown): Settings {
       typeof raw.reduceMotion === "boolean"
         ? raw.reduceMotion
         : DEFAULT_SETTINGS.reduceMotion,
-    showSuggestions:
-      typeof raw.showSuggestions === "boolean"
-        ? raw.showSuggestions
-        : DEFAULT_SETTINGS.showSuggestions,
     sidebarCollapsed:
       typeof raw.sidebarCollapsed === "boolean"
         ? raw.sidebarCollapsed

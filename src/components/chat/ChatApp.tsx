@@ -2,6 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getAttachmentKind } from "@/lib/attachments";
+import {
+  NEW_CHAT_DRAFT_KEY,
+  draftKeyFor,
+  dropDraft,
+  nextChatAfterDelete,
+  planRegeneration,
+  regenerateLastReply,
+  writeDraft,
+} from "@/lib/chat/integrity";
 import { createMessage } from "@/lib/chat/messages";
 import {
   appendMessage,
@@ -24,6 +33,7 @@ import {
 } from "@/lib/settings";
 import { createChatTitle, createId, nowTimestamp } from "@/lib/utils";
 import { SettingsPanel } from "@/components/settings/SettingsPanel";
+import { CreatorStudio } from "@/components/studio/CreatorStudio";
 import { AppHeader } from "./AppHeader";
 import { Composer, type AttachmentUpload } from "./Composer";
 import { MessageBubble } from "./MessageBubble";
@@ -43,10 +53,12 @@ export function ChatApp() {
   );
 
   const [selectedChatId, setSelectedChatId] = useState<string | null | undefined>(undefined);
-  const [draft, setDraft] = useState("");
+  /** Untyped composer text, one bucket per chat (see the note by `draftKey`). */
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [isSidebarOpen, setSidebarOpen] = useState(false);
   const [isSettingsOpen, setSettingsOpen] = useState(false);
   const [isPluginsOpen, setPluginsOpen] = useState(false);
+  const [isCreatorStudioOpen, setCreatorStudioOpen] = useState(false);
   const [isGenerating, setGenerating] = useState(false);
   const [isVoiceModeOpen, setVoiceModeOpen] = useState(false);
   const [handsFree, setHandsFree] = useState(false);
@@ -60,6 +72,47 @@ export function ChatApp() {
   const copyTimerRef = useRef<number | null>(null);
   /** Lets the composer's stop button cancel a reply that is in flight. */
   const abortRef = useRef<AbortController | null>(null);
+
+  const sortedChats = useMemo(
+    () => [...chats].sort((a, b) => b.updatedAt - a.updatedAt),
+    [chats],
+  );
+
+  const activeChatId =
+    selectedChatId === undefined ? (sortedChats[0]?.id ?? null) : selectedChatId;
+
+  const activeChat: Chat | null =
+    sortedChats.find((chat) => chat.id === activeChatId) ?? null;
+
+  /*
+   * Drafts are held per chat.
+   *
+   * The bucket follows the ACTIVE chat, so switching chats swaps the text
+   * along with it instead of carrying one chat's typing into another. The key
+   * also lives in a ref because the speech hook keeps its callback: with a
+   * stable setDraft the recogniser may keep running across a switch and still
+   * write into the chat that is now open.
+   */
+  const draftKey = draftKeyFor(activeChatId);
+  const draft = drafts[draftKey] ?? "";
+
+  const draftKeyRef = useRef(draftKey);
+
+  useEffect(() => {
+    draftKeyRef.current = draftKey;
+  }, [draftKey]);
+
+  /** Writes the draft belonging to whichever chat is open right now. */
+  const setDraft = useCallback((value: string) => {
+    const key = draftKeyRef.current;
+    setDrafts((current) => writeDraft(current, key, value));
+  }, []);
+
+  /** Forgets the open chat's draft, once its text has actually been sent. */
+  const clearDraft = useCallback(() => {
+    const key = draftKeyRef.current;
+    setDrafts((current) => writeDraft(current, key, ""));
+  }, []);
 
   // Reading replies aloud. One at a time, so audio never overlaps.
   const speechOut = useSpeechSynthesisUtterance({ voiceURI: settings.speechVoiceURI });
@@ -86,17 +139,6 @@ export function ChatApp() {
       }
     },
   });
-
-  const sortedChats = useMemo(
-    () => [...chats].sort((a, b) => b.updatedAt - a.updatedAt),
-    [chats],
-  );
-
-  const activeChatId =
-    selectedChatId === undefined ? (sortedChats[0]?.id ?? null) : selectedChatId;
-
-  const activeChat: Chat | null =
-    sortedChats.find((chat) => chat.id === activeChatId) ?? null;
 
   const latestReply = useMemo(() => {
     if (!activeChat) return "";
@@ -138,19 +180,20 @@ export function ChatApp() {
     speechIn.stop();
     speechOut.stop();
     setSelectedChatId(null);
-    setDraft("");
+    // Only the new-chat bucket is cleared. Text still sitting in an existing
+    // chat's draft must survive a fresh chat being started.
+    setDrafts((current) => writeDraft(current, NEW_CHAT_DRAFT_KEY, ""));
     setSearchQuery("");
     inputRef.current?.focus();
   }
 
   function handleDeleteChat(chatId: string) {
     deleteChatFromStore(chatId);
-    setSelectedChatId(undefined);
-  }
-
-  function handlePickSuggestion(text: string) {
-    setDraft(text);
-    inputRef.current?.focus();
+    // A deleted chat has no draft to come back to.
+    setDrafts((current) => dropDraft(current, chatId));
+    // Land on the neighbour in the list instead of jumping to whatever chat
+    // happens to be newest.
+    setSelectedChatId(nextChatAfterDelete(sortedChats.map((chat) => chat.id), chatId));
   }
 
   function handleToggleCollapse() {
@@ -229,25 +272,51 @@ export function ChatApp() {
     }
   }
 
-  /** Sends a prepared turn, used by both Send and Regenerate. */
+  /**
+   * Sends a prepared turn, used by both Send and Regenerate.
+   *
+   * `replace` marks a regeneration: the reply then takes the place of the old
+   * one, and nothing at all is written to the store before that moment, so
+   * stopping, timing out or failing leaves the previous answer untouched. In
+   * that mode the request history is worked out inside `regenerateLastReply`,
+   * which is why `history` only drives the Send path.
+   */
   const runTurn = useCallback(
     async (
       chatId: string,
       history: Chat["messages"],
       attachment: AttachmentUpload | null,
+      replace?: { chat: Chat },
     ) => {
       const controller = new AbortController();
       abortRef.current = controller;
       setGenerating(true);
 
       try {
-        const { reply } = await requestAssistantReply(
-          history,
-          attachment,
-          settings.model,
-          controller.signal,
-        );
-        appendMessage(chatId, reply);
+        if (replace) {
+          await regenerateLastReply({
+            messages: replace.chat.messages,
+            request: async (previous) => {
+              const { reply } = await requestAssistantReply(
+                previous,
+                attachment,
+                settings.model,
+                controller.signal,
+              );
+              return reply;
+            },
+            commit: (messages) =>
+              saveChat({ ...replace.chat, messages, updatedAt: nowTimestamp() }),
+          });
+        } else {
+          const { reply } = await requestAssistantReply(
+            history,
+            attachment,
+            settings.model,
+            controller.signal,
+          );
+          appendMessage(chatId, reply);
+        }
       } catch (error) {
         // A cancelled reply is a normal outcome, not something to apologise for.
         if (!(error instanceof ChatCancelledError)) {
@@ -295,7 +364,7 @@ export function ChatApp() {
 
     saveChat(chat);
     setSelectedChatId(chat.id);
-    setDraft("");
+    clearDraft();
     // Stop any reply that is still being read aloud.
     speechOut.stop();
 
@@ -303,22 +372,21 @@ export function ChatApp() {
   }
 
   /**
-   * Regenerates the newest AI reply by asking again with the same history,
-   * minus the previous answer.
+   * Regenerates the newest AI reply.
+   *
+   * The old answer is deliberately NOT removed here. It stays on screen and in
+   * storage until the replacement actually arrives, so Stop, a timeout or a
+   * failed request leaves the chat exactly as the user last saw it.
    */
   async function handleRegenerate(chatId: string) {
     if (!activeChat || isGenerating) return;
 
-    const messages = activeChat.messages;
-    const lastReplyIndex = messages.findLastIndex((message) => message.role === "assistant");
-    if (lastReplyIndex <= 0) return;
+    // Nothing to replace means nothing may be saved or requested.
+    if (!planRegeneration(activeChat.messages)) return;
 
-    const history = messages.slice(0, lastReplyIndex);
-
-    saveChat({ ...activeChat, messages: history, updatedAt: nowTimestamp() });
     speechOut.stop();
 
-    await runTurn(chatId, history, null);
+    await runTurn(chatId, activeChat.messages, null, { chat: activeChat });
   }
 
   const voiceModeState: VoiceModeState = speechIn.isListening
@@ -361,6 +429,7 @@ export function ChatApp() {
         activeChatId={activeChatId}
         isOpen={isSidebarOpen}
         isCollapsed={settings.sidebarCollapsed}
+        theme={settings.theme}
         onClose={() => setSidebarOpen(false)}
         onToggleCollapse={handleToggleCollapse}
         onOpenSettings={handleOpenSettings}
@@ -389,6 +458,7 @@ export function ChatApp() {
           onModelChange={handleModelChange}
           theme={settings.theme}
           onToggleTheme={handleToggleTheme}
+          onOpenCreatorStudio={() => setCreatorStudioOpen(true)}
         />
 
         {/* The scrolling conversation is the page's main landmark. */}
@@ -418,26 +488,30 @@ export function ChatApp() {
 
               {isGenerating && (
                 <div className="animate-fade flex justify-start px-4">
-                  <div className="flex items-center gap-3 rounded-2xl rounded-bl-md border border-line bg-surface px-4 py-3">
-                    <span className="flex gap-1" aria-hidden="true">
+                  {/*
+                    Animated dots only. The accessible name lives on the status
+                    element so screen readers still announce the wait.
+                  */}
+                  <div
+                    role="status"
+                    aria-label="Supreme AI is thinking"
+                    className="flex items-center gap-2 rounded-2xl rounded-bl-md border border-line bg-surface px-4 py-3"
+                  >
+                    <span className="flex items-center gap-1.5" aria-hidden="true">
                       {[0, 1, 2].map((index) => (
                         <span
                           key={index}
-                          className="shimmer size-1.5 rounded-full"
-                          style={{ animationDelay: `${index * 160}ms` }}
+                          className="typing-dot size-1.5 rounded-full"
+                          style={{ animationDelay: `${index * 200}ms` }}
                         />
                       ))}
                     </span>
-                    <span className="text-[13px] text-muted">Supreme AI is thinking</span>
                   </div>
                 </div>
               )}
             </div>
           ) : (
-            <WelcomeScreen
-              onPickSuggestion={handlePickSuggestion}
-              showSuggestions={settings.showSuggestions}
-            />
+            <WelcomeScreen theme={settings.theme} />
           )}
         </main>
 
@@ -491,6 +565,12 @@ export function ChatApp() {
       />
 
       <PluginsPanel isOpen={isPluginsOpen} onClose={() => setPluginsOpen(false)} />
+
+      <CreatorStudio
+        isOpen={isCreatorStudioOpen}
+        onClose={() => setCreatorStudioOpen(false)}
+        theme={settings.theme}
+      />
     </div>
   );
 }

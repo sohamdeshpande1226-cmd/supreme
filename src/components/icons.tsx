@@ -251,3 +251,129 @@ export function PluginIcon(props: IconProps) {
     </svg>
   );
 }
+
+/* --- Creator Studio tool icons ---------------------------------------- */
+
+/** Play mark inside a frame, for the video tools. */
+export function VideoIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <rect x="3" y="6" width="18" height="12" rx="2.5" />
+      <path d="M10.5 9.6 15 12l-4.5 2.4z" />
+    </svg>
+  );
+}
+
+/** Connected nodes, for social publishing. */
+export function ShareIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <circle cx="18" cy="5.5" r="2.5" />
+      <circle cx="6" cy="12" r="2.5" />
+      <circle cx="18" cy="18.5" r="2.5" />
+      <path d="m8.2 10.8 7.6-4.1M8.2 13.2l7.6 4.1" />
+    </svg>
+  );
+}
+
+/** Calendar, for the scheduler. */
+export function CalendarIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <rect x="3.5" y="5.5" width="17" height="15" rx="2.5" />
+      <path d="M3.5 10h17M8 3.5v4M16 3.5v4" />
+    </svg>
+  );
+}
+
+/** Bar chart, for the analyzer. */
+export function ChartIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M4 4v16h16" />
+      <path d="M8 16v-3.5M12 16V9M16 16v-5.5" />
+    </svg>
+  );
+}
+
+/** Smiling face, for the sticker tool. */
+export function SmileyIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M8.5 13.5c.9 1.4 2.1 2.1 3.5 2.1s2.6-.7 3.5-2.1" />
+      <path d="M9 9.5h.01M15 9.5h.01" />
+    </svg>
+  );
+}
+
+/** Stacked layers, for the design tools. */
+export function LayersIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="m12 3.5 8.5 4.5L12 12.5 3.5 8 12 3.5z" />
+      <path d="m3.5 12 8.5 4.5 8.5-4.5" />
+      <path d="m3.5 16 8.5 4.5 8.5-4.5" />
+    </svg>
+  );
+}
+
+/** Folder, for the workspace. */
+export function FolderIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M3.5 18.5V8a2 2 0 0 1 2-2h3.4l1.8 2H18a2 2 0 0 1 2 2v6.5a2 2 0 0 1-2 2z" />
+    </svg>
+  );
+}
+
+/** Arrow pointing back, for the Creator Studio back button. */
+export function ArrowLeftIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M19 12H6M11 6l-6 6 6 6" />
+    </svg>
+  );
+}
+
+/**
+ * Bespoke mark used by the Creator Studio popover.
+ *
+ * A four-point sparkle held inside a broken orbit, with one small companion
+ * star in the gap. Drawn specifically for this menu rather than reused, so it
+ * mixes fills with strokes instead of following `base`.
+ */
+export function CreatorMarkIcon(props: IconProps) {
+  return (
+    <svg width={24} height={24} viewBox="0 0 24 24" fill="none" {...props}>
+      {/* Broken orbit: the two gaps keep the silhouette from feeling sealed. */}
+      <path
+        d="M3.31 9.67a9 9 0 0 1 17.38 0"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+        opacity="0.5"
+      />
+      <path
+        d="M20.69 14.33a9 9 0 0 1-17.38 0"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+        opacity="0.5"
+      />
+
+      {/* The sparkle. */}
+      <path
+        d="M12 5.5Q13.6 10.4 18.5 12 13.6 13.6 12 18.5 10.4 13.6 5.5 12 10.4 10.4 12 5.5Z"
+        fill="currentColor"
+      />
+
+      {/* Companion star, kept small so the ornament stays restrained. */}
+      <path
+        d="M20.2 2.3Q20.75 4.05 22.5 4.6 20.75 5.15 20.2 6.9 19.65 5.15 17.9 4.6 19.65 4.05 20.2 2.3Z"
+        fill="currentColor"
+        opacity="0.72"
+      />
+    </svg>
+  );
+}

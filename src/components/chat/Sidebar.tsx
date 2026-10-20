@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import {
   ChatIcon,
   CloseIcon,
@@ -10,13 +11,17 @@ import {
   TrashIcon,
 } from "@/components/icons";
 import type { Chat } from "@/lib/chat/types";
+import type { ThemeId } from "@/lib/settings";
 import { cn, formatRelativeTime } from "@/lib/utils";
+import { SupremeLogo } from "@/components/brand/SupremeLogo";
 
 interface SidebarProps {
   chats: Chat[];
   activeChatId: string | null;
   isOpen: boolean;
   isCollapsed: boolean;
+  /** Picks the logo colourway that stays legible in the active theme. */
+  theme: ThemeId;
   onClose: () => void;
   onToggleCollapse: () => void;
   onOpenSettings: () => void;
@@ -42,6 +47,7 @@ export function Sidebar({
   activeChatId,
   isOpen,
   isCollapsed,
+  theme,
   onClose,
   onToggleCollapse,
   onOpenSettings,
@@ -53,6 +59,38 @@ export function Sidebar({
 }: SidebarProps) {
   const visibleChats = chats.filter((chat) => matchesQuery(chat, searchQuery));
   const isSearching = searchQuery.trim().length > 0;
+
+  /**
+   * The row waiting for a second click before it deletes anything.
+   *
+   * A whole conversation used to disappear on one click of the trash icon,
+   * and it cannot be undone, so deleting now asks first.
+   */
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+
+  const asideRef = useRef<HTMLElement>(null);
+
+  /*
+   * Derived, not reset in an effect: a confirmation only means anything while
+   * its chat is still listed. If it disappears underneath the row (a new
+   * search, a chat removed in another tab) the buttons simply stop rendering,
+   * which is exactly the reset, without a cascading setState.
+   */
+  const confirmingChatId = visibleChats.some((chat) => chat.id === confirmingId)
+    ? confirmingId
+    : null;
+
+  // Move focus onto the confirmation, because the button that was clicked is
+  // replaced by it and a keyboard user would otherwise be left on <body>.
+  useEffect(() => {
+    if (!confirmingChatId) return;
+
+    const frame = window.requestAnimationFrame(() => {
+      asideRef.current?.querySelector<HTMLButtonElement>("[data-chat-confirm]")?.focus();
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [confirmingChatId]);
 
   return (
     <>
@@ -67,6 +105,7 @@ export function Sidebar({
       />
 
       <aside
+        ref={asideRef}
         aria-label="Chat sidebar"
         className={cn(
           "fixed inset-y-0 left-0 z-40 flex w-72 shrink-0 flex-col border-r border-line bg-surface",
@@ -76,10 +115,12 @@ export function Sidebar({
         )}
       >
         <div className="flex items-center justify-between px-4 py-4">
-          {/* Placeholder wordmark until the final logo is designed. */}
-          <span className="text-[15px] font-semibold tracking-[0.14em] text-ink">
-            SUPREME AI
-          </span>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <SupremeLogo theme={theme} size={28} />
+            <span className="truncate text-[15px] font-semibold tracking-[0.14em] text-ink">
+              SUPREME AI
+            </span>
+          </div>
 
           <div className="flex items-center gap-1">
             <button
@@ -178,14 +219,47 @@ export function Sidebar({
                       </span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => onDeleteChat(chat.id)}
-                      aria-label={`Delete chat ${chat.title}`}
-                      className="rounded-md p-1.5 text-muted/90 opacity-0 transition hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
-                    >
-                      <TrashIcon width={15} height={15} />
-                    </button>
+                    {confirmingChatId === chat.id ? (
+                      <span
+                        className="flex shrink-0 items-center gap-1"
+                        onKeyDown={(event) => {
+                          if (event.key !== "Escape") return;
+                          // Keep Escape from reaching the panel behind it.
+                          event.stopPropagation();
+                          setConfirmingId(null);
+                        }}
+                      >
+                        <button
+                          type="button"
+                          data-chat-confirm
+                          onClick={() => {
+                            setConfirmingId(null);
+                            onDeleteChat(chat.id);
+                          }}
+                          aria-label={`Confirm delete chat ${chat.title}`}
+                          className="rounded-md bg-ink px-2 py-1 text-[11px] font-medium text-canvas transition-opacity hover:opacity-90"
+                        >
+                          Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmingId(null)}
+                          aria-label={`Cancel deleting chat ${chat.title}`}
+                          className="rounded-md px-2 py-1 text-[11px] text-muted transition-colors hover:text-ink"
+                        >
+                          Cancel
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingId(chat.id)}
+                        aria-label={`Delete chat ${chat.title}`}
+                        className="rounded-md p-1.5 text-muted/90 opacity-0 transition hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
+                      >
+                        <TrashIcon width={15} height={15} />
+                      </button>
+                    )}
                   </div>
                 </li>
               ))}

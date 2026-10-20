@@ -137,21 +137,6 @@ export function SettingsPanel({ isOpen, settings, onClose }: SettingsPanelProps)
                 className="size-4 shrink-0 accent-[var(--color-accent)]"
               />
             </label>
-
-            <label className="mt-4 flex cursor-pointer items-center justify-between gap-4">
-              <span>
-                <span className="block text-sm text-ink">Show example prompts</span>
-                <span className="block text-xs text-muted/90">
-                  Displays suggestion cards on the welcome screen.
-                </span>
-              </span>
-              <input
-                type="checkbox"
-                checked={settings.showSuggestions}
-                onChange={(event) => updateSettings({ showSuggestions: event.target.checked })}
-                className="size-4 shrink-0 accent-[var(--color-accent)]"
-              />
-            </label>
           </section>
 
           <section className="mt-8">

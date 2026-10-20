@@ -1,6 +1,7 @@
 "use client";
 
 import { GearIcon, MenuIcon, MoonIcon, PlusIcon, SunIcon } from "@/components/icons";
+import { LogoMenu } from "@/components/brand/LogoMenu";
 import type { ThemeId } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 import { ModelSelector } from "./ModelSelector";
@@ -14,13 +15,16 @@ interface AppHeaderProps {
   onModelChange: (modelId: string) => void;
   theme: ThemeId;
   onToggleTheme: () => void;
+  /** Opens the Creator Studio dashboard from the header logo menu. */
+  onOpenCreatorStudio: () => void;
 }
 
 /**
  * Compact top bar.
  *
  * Left: a circular menu button and the plugins button.
- * Right: the model selector, with the theme and settings controls.
+ * Right: the model selector, the theme and settings controls, and the
+ * supplied Supreme AI mark, which is also the menu button.
  */
 export function AppHeader({
   onOpenSidebar,
@@ -31,6 +35,7 @@ export function AppHeader({
   onModelChange,
   theme,
   onToggleTheme,
+  onOpenCreatorStudio,
 }: AppHeaderProps) {
   return (
     <header className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2.5 sm:px-4">
@@ -84,6 +89,11 @@ export function AppHeader({
       >
         <GearIcon width={17} height={17} />
       </button>
+
+      {/* Supplied Supreme AI mark, in the top-right corner on every screen
+          size. It is a menu button, so unlike the controls above it it never
+          hides on a narrow display. */}
+      <LogoMenu theme={theme} onOpenCreatorStudio={onOpenCreatorStudio} />
     </header>
   );
 }
