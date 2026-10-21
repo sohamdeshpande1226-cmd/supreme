@@ -7,9 +7,12 @@ import {
   draftKeyFor,
   dropDraft,
   nextChatAfterDelete,
+  performRetry,
   planRegeneration,
+  planRetry,
   regenerateLastReply,
   writeDraft,
+  type RetryPlan,
 } from "@/lib/chat/integrity";
 import { createMessage } from "@/lib/chat/messages";
 import {
@@ -273,29 +276,37 @@ export function ChatApp() {
   }
 
   /**
-   * Sends a prepared turn, used by both Send and Regenerate.
+   * Sends a prepared turn, used by Send, Regenerate and Retry.
    *
-   * `replace` marks a regeneration: the reply then takes the place of the old
-   * one, and nothing at all is written to the store before that moment, so
-   * stopping, timing out or failing leaves the previous answer untouched. In
-   * that mode the request history is worked out inside `regenerateLastReply`,
-   * which is why `history` only drives the Send path.
+   * - No `mode`: a fresh Send. `history` includes the new user message, which
+   *   is already stored, and the reply is appended once it exists.
+   * - `regenerate`: the reply takes the place of the old one, and nothing is
+   *   written to the store before that moment, so stopping, timing out or
+   *   failing leaves the previous answer untouched.
+   * - `retry`: resends a failed attempt's `plan.history`; nothing is written
+   *   before the reply exists either, so a failed or stopped retry leaves the
+   *   question and its failure notice exactly where they were.
+   *
+   * Regenerate and Retry derive their own request history from `mode`, which
+   * is why `history` only drives a fresh Send.
    */
   const runTurn = useCallback(
     async (
       chatId: string,
       history: Chat["messages"],
       attachment: AttachmentUpload | null,
-      replace?: { chat: Chat },
+      mode?:
+        | { kind: "regenerate"; chat: Chat }
+        | { kind: "retry"; chat: Chat; plan: RetryPlan },
     ) => {
       const controller = new AbortController();
       abortRef.current = controller;
       setGenerating(true);
 
       try {
-        if (replace) {
+        if (mode?.kind === "regenerate") {
           await regenerateLastReply({
-            messages: replace.chat.messages,
+            messages: mode.chat.messages,
             request: async (previous) => {
               const { reply } = await requestAssistantReply(
                 previous,
@@ -306,7 +317,23 @@ export function ChatApp() {
               return reply;
             },
             commit: (messages) =>
-              saveChat({ ...replace.chat, messages, updatedAt: nowTimestamp() }),
+              saveChat({ ...mode.chat, messages, updatedAt: nowTimestamp() }),
+          });
+        } else if (mode?.kind === "retry") {
+          await performRetry({
+            plan: mode.plan,
+            messages: mode.chat.messages,
+            request: async (previous) => {
+              const { reply } = await requestAssistantReply(
+                previous,
+                attachment,
+                settings.model,
+                controller.signal,
+              );
+              return reply;
+            },
+            commit: (messages) =>
+              saveChat({ ...mode.chat, messages, updatedAt: nowTimestamp() }),
           });
         } else {
           const { reply } = await requestAssistantReply(
@@ -386,7 +413,33 @@ export function ChatApp() {
 
     speechOut.stop();
 
-    await runTurn(chatId, activeChat.messages, null, { chat: activeChat });
+    await runTurn(chatId, activeChat.messages, null, {
+      kind: "regenerate",
+      chat: activeChat,
+    });
+  }
+
+  /**
+   * Resends the request that failed, with the same conversation context.
+   *
+   * The user's message is never appended again - it is already in the chat -
+   * so a retry can only ever add the reply it was missing. If it fails again
+   * the notice stack simply grows, and pressing Stop mid-retry commits
+   * nothing, so the button becomes available once more.
+   */
+  async function handleRetry(chatId: string) {
+    if (!activeChat || isGenerating) return;
+
+    const plan = planRetry(activeChat.messages);
+    if (!plan) return;
+
+    speechOut.stop();
+
+    await runTurn(chatId, plan.history, null, {
+      kind: "retry",
+      chat: activeChat,
+      plan,
+    });
   }
 
   const voiceModeState: VoiceModeState = speechIn.isListening
@@ -419,8 +472,16 @@ export function ChatApp() {
     speechOut.speak(last.id, last.content);
   }, [activeChat, autoSpeak, isGenerating, isVoiceModeOpen, speechOut]);
 
-  const showRegenerateOn = (messageId: string) =>
+  /** True only for the newest message in the open chat. */
+  const isLastMessage = (messageId: string) =>
     activeChat?.messages[activeChat.messages.length - 1]?.id === messageId;
+
+  /**
+   * Non-null while the chat is sitting on an unanswered failure notice, i.e.
+   * the state where a Retry button is meaningful. Recomputed every render so
+   * it can never outlive the failure it describes.
+   */
+  const retryPlan = activeChat ? planRetry(activeChat.messages) : null;
 
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-canvas text-ink">
@@ -478,10 +539,17 @@ export function ChatApp() {
                       onToggleSpeech: () => speechOut.toggle(message.id, message.content),
                     },
                     onRegenerate:
-                      message.role === "assistant" && showRegenerateOn(message.id)
+                      message.role === "assistant" && isLastMessage(message.id)
                         ? () => handleRegenerate(activeChat.id)
                         : undefined,
                     isRegenerating: isGenerating,
+                    // Only the newest failure notice offers a retry, so a
+                    // stack of old notices never shows several buttons.
+                    onRetry:
+                      retryPlan && message.role === "notice" && isLastMessage(message.id)
+                        ? () => handleRetry(activeChat.id)
+                        : undefined,
+                    isRetrying: isGenerating,
                   }}
                 />
               ))}

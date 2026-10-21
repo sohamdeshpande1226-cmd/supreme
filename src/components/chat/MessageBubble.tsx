@@ -17,6 +17,10 @@ interface MessageBubbleProps {
     };
     onRegenerate?: () => void;
     isRegenerating?: boolean;
+    /** Offered on the newest failure notice only, while retry is possible. */
+    onRetry?: () => void;
+    /** True while any reply is in flight, which disables the button. */
+    isRetrying?: boolean;
   };
 }
 
@@ -27,7 +31,21 @@ export function MessageBubble({ message, actions }: MessageBubbleProps) {
       <div className="mx-auto w-full max-w-2xl animate-fade px-4">
         <div className="flex items-start gap-2.5 rounded-xl border border-line bg-elevated/50 px-4 py-3">
           <InfoIcon width={15} height={15} className="mt-0.5 shrink-0 text-muted/90" />
-          <p className="text-[13px] leading-relaxed text-muted">{message.content}</p>
+          <div className="min-w-0 flex-1">
+            <p className="text-[13px] leading-relaxed text-muted">{message.content}</p>
+
+            {actions.onRetry && (
+              <button
+                type="button"
+                onClick={actions.onRetry}
+                disabled={actions.isRetrying}
+                aria-label="Retry the failed request"
+                className="mt-2.5 rounded-lg bg-ink px-3 py-1.5 text-[12px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-60"
+              >
+                {actions.isRetrying ? "Retrying…" : "Retry"}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     );

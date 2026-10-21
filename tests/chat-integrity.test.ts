@@ -18,7 +18,9 @@ import {
   draftKeyFor,
   dropDraft,
   nextChatAfterDelete,
+  performRetry,
   planRegeneration,
+  planRetry,
   regenerateLastReply,
   replaceMessageAt,
   writeDraft,
@@ -235,4 +237,203 @@ test("delete: the only chat leaves nothing selected", () => {
 
 test("delete: an unknown id still leaves a usable chat selected", () => {
   assert.equal(nextChatAfterDelete(["a", "b"], "gone"), "a");
+});
+
+// ---------------------------------------------------------------------------
+// Bug 4: retrying after a failed request
+// ---------------------------------------------------------------------------
+
+const FAILED_SEND: ChatMessage[] = [
+  message("q1", "user"),
+  message("q2", "user"),
+  message("n1", "notice", "Could not reach the Supreme AI server."),
+];
+
+test("retry: a failed send resends exactly the unanswered request", () => {
+  const plan = planRetry(FAILED_SEND);
+
+  assert.ok(plan);
+  assert.equal(plan.supersededId, undefined);
+  assert.deepEqual(
+    plan.history.map((turn) => turn.id),
+    ["q1", "q2"],
+  );
+});
+
+test("retry: the full prior conversation is kept as context, in order", () => {
+  const plan = planRetry(CONVERSATION.concat([message("q5", "user"), message("n2", "notice")]));
+
+  assert.ok(plan);
+  assert.deepEqual(
+    plan.history.map((turn) => turn.id),
+    ["m1", "m2", "m3", "m4", "q5"],
+  );
+});
+
+test("retry: UI notices are never part of the resent conversation", () => {
+  const withNotices: ChatMessage[] = [
+    message("q1", "user"),
+    message("n1", "notice", "earlier failure"),
+    message("a1", "assistant"),
+    message("q2", "user"),
+    message("n2", "notice", "latest failure"),
+  ];
+
+  const plan = planRetry(withNotices);
+
+  assert.ok(plan);
+  assert.equal(
+    plan.history.some((turn) => turn.role === "notice"),
+    false,
+  );
+  assert.deepEqual(
+    plan.history.map((turn) => turn.id),
+    ["q1", "a1", "q2"],
+  );
+});
+
+test("retry: repeated failures still plan one resend of one request (no duplicates)", () => {
+  const twoFailures: ChatMessage[] = [
+    message("q1", "user"),
+    message("n1", "notice", "failed once"),
+    message("n2", "notice", "failed twice"),
+  ];
+
+  const plan = planRetry(twoFailures);
+
+  assert.ok(plan);
+  assert.deepEqual(
+    plan.history.map((turn) => turn.id),
+    ["q1"],
+  );
+  assert.equal(
+    plan.history.filter((turn) => turn.id === "q1").length,
+    1,
+  );
+});
+
+test("retry: a failed regeneration asks again and supersedes the old answer", () => {
+  const plan = planRetry([...CONVERSATION, message("n9", "notice", "boom")]);
+
+  assert.ok(plan);
+  assert.equal(plan.supersededId, "m4");
+  assert.deepEqual(
+    plan.history.map((turn) => turn.id),
+    ["m1", "m2", "m3"],
+  );
+});
+
+test("retry: nothing to plan when the last attempt succeeded or nothing ran", () => {
+  // Ends with a real reply - the failure is history.
+  assert.equal(planRetry(CONVERSATION), null);
+  // Ends with a fresh question still waiting, no failure recorded.
+  assert.equal(planRetry([...CONVERSATION, message("q5", "user")]), null);
+  // Nothing at all / notices only / question only.
+  assert.equal(planRetry([]), null);
+  assert.equal(planRetry([message("n1", "notice")]), null);
+  assert.equal(planRetry([message("q1", "user")]), null);
+});
+
+test("retry: planning never mutates the conversation on screen", () => {
+  const before = FAILED_SEND.map((turn) => turn.id);
+  planRetry(FAILED_SEND);
+
+  assert.deepEqual(
+    FAILED_SEND.map((turn) => turn.id),
+    before,
+  );
+});
+
+test("retry: commits exactly once, after the reply arrives, reply at the end", async () => {
+  const plan = planRetry(FAILED_SEND);
+  assert.ok(plan);
+
+  const commits: ChatMessage[][] = [];
+
+  const next = await performRetry({
+    plan,
+    messages: FAILED_SEND,
+    request: async (history) => {
+      // The unanswered request AND its context are resent...
+      assert.deepEqual(
+        history.map((turn) => turn.id),
+        ["q1", "q2"],
+      );
+      // ...and nothing has been written yet.
+      assert.equal(commits.length, 0);
+      return message("r1", "assistant", "recovered");
+    },
+    commit: (messages) => commits.push(messages),
+  });
+
+  assert.equal(commits.length, 1);
+  assert.deepEqual(
+    next.map((turn) => turn.id),
+    ["q1", "q2", "n1", "r1"],
+  );
+  // Every existing message survived; exactly one reply was added.
+  assert.equal(next.filter((turn) => turn.role === "user").length, 2);
+  assert.equal(next.filter((turn) => turn.role === "assistant").length, 1);
+  assert.equal(next.filter((turn) => turn.role === "notice").length, 1);
+});
+
+test("retry: a failed retry commits NOTHING (notice and question survive)", async () => {
+  const plan = planRetry(FAILED_SEND);
+  assert.ok(plan);
+
+  const commits: ChatMessage[][] = [];
+
+  await assert.rejects(
+    performRetry({
+      plan,
+      messages: FAILED_SEND,
+      request: async () => {
+        throw new Error("still failing");
+      },
+      commit: (messages) => commits.push(messages),
+    }),
+    /still failing/,
+  );
+
+  assert.equal(commits.length, 0);
+  assert.deepEqual(
+    FAILED_SEND.map((turn) => turn.id),
+    ["q1", "q2", "n1"],
+  );
+});
+
+test("retry: regeneration retry replaces the old answer and keeps the notice", async () => {
+  const messages: ChatMessage[] = [
+    message("q1", "user"),
+    message("a1", "assistant", "old answer"),
+    message("n1", "notice", "regenerate failed"),
+  ];
+
+  const plan = planRetry(messages);
+  assert.ok(plan);
+  assert.equal(plan.supersededId, "a1");
+
+  const commits: ChatMessage[][] = [];
+
+  const next = await performRetry({
+    plan,
+    messages,
+    request: async (history) => {
+      assert.deepEqual(
+        history.map((turn) => turn.id),
+        ["q1"],
+      );
+      return message("a2", "assistant", "new answer");
+    },
+    commit: (messages) => commits.push(messages),
+  });
+
+  assert.equal(commits.length, 1);
+  // Old answer gone, new answer at the end, failure notice preserved.
+  assert.deepEqual(
+    next.map((turn) => turn.id),
+    ["q1", "n1", "a2"],
+  );
+  // The chat no longer ends with a failure notice, so planRetry now says stop.
+  assert.equal(planRetry(next), null);
 });
