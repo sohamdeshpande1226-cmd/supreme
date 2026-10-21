@@ -26,7 +26,7 @@ export const metadata: Metadata = {
     title: "Supreme AI",
     description: "Supreme AI — a modern AI chat interface.",
     type: "website",
-    images: [{ url: "/og-supreme-ai.png", width: 1200, height: 1200, alt: "Supreme AI" }],
+    images: [{ url: "/og-supreme-ai.png", width: 512, height: 512, alt: "Supreme AI" }],
   },
   twitter: {
     card: "summary_large_image",

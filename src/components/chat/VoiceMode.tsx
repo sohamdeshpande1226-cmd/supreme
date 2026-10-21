@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { CloseIcon, MicIcon, SpeakerIcon, SpeakerOffIcon, StopIcon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 
@@ -132,6 +133,16 @@ export function VoiceMode({
   onClose,
   onSend,
 }: VoiceModeProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  // Move focus into the dialog when it opens, so keyboard and screen-reader
+  // users land inside it - the same pattern SettingsPanel and CreatorStudio
+  // already use. Hooks stay above the early return to keep hook order stable.
+  useEffect(() => {
+    if (!isOpen) return;
+    dialogRef.current?.focus();
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   const copy = STATE_COPY[state];
@@ -157,10 +168,15 @@ export function VoiceMode({
       />
 
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Voice mode"
-        className="animate-rise relative w-full max-w-md rounded-t-3xl border border-line bg-surface p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-3xl"
+        tabIndex={-1}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onClose();
+        }}
+        className="animate-rise relative w-full max-w-md rounded-t-3xl border border-line bg-surface p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl outline-none sm:rounded-3xl"
       >
         <div className="flex items-start justify-between">
           <div>

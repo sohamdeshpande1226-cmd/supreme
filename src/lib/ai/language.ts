@@ -217,7 +217,7 @@ export function analyseScript(text: string): ScriptProfile {
  */
 const SWITCH_REQUEST_PATTERNS: RegExp[] = [
   // Latin script, many languages share these borrowings.
-  /\b(reply|answer|respond|speak|write|translate|switch|change|tell|bol|bata|batao|likh|samadha| jawab)\b[^.?!]{0,30}\b(in|to|mein|par|me)\b/i,
+  /\b(reply|answer|respond|speak|write|translate|switch|change|tell|bol|bata|batao|likh|samjha|jawab)\b[^.?!]{0,30}\b(in|to|mein|par|me)\b/i,
   // Devanagari scripts.
   /(उत्तर|जवाब|बताइए|बतावा|सांगा|लिखिए|लिहा|बदलिए|उत्तर दो|जवाब दो)/,
 ];
