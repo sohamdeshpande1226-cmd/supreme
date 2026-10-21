@@ -616,12 +616,20 @@ export function ChatApp() {
         unavailableReason={speechOut.unavailableReason}
         onToggleListening={speechIn.toggle}
         onStopSpeaking={speechOut.stop}
-        onSpeakReply={() => speechOut.speak(latestReply, `replay-${latestReply.length}`)}
+        // speak(id, text): the reply is the TEXT, the replay marker is only
+        // an id for tracking which utterance is active.
+        onSpeakReply={() => speechOut.speak(`replay-${latestReply.length}`, latestReply)}
         onToggleHandsFree={handleToggleHandsFree}
         onToggleAutoSpeak={handleToggleAutoSpeak}
         onClose={handleCloseVoiceMode}
+        // Sending must NOT leave voice mode: the hands-free conversation
+        // lives in this panel, and the reply is read aloud right here.
+        // The microphone is still released (as closing always did) so a
+        // still-open recognition session cannot write the already-sent
+        // text back into the cleared draft. Stopping any speech being read
+        // is handled inside handleSend.
         onSend={() => {
-          handleCloseVoiceMode();
+          speechIn.stop();
           void handleSend(null);
         }}
       />
