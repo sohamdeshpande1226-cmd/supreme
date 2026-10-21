@@ -147,7 +147,7 @@ export const CREATOR_TOOLS: readonly CreatorTool[] = [
       "Hashtag and caption presets",
     ],
     needs:
-      "Writing already works in Supreme AI chat, which uses Gemini. This screen simply does not call it yet.",
+      "Writing already works in Supreme AI chat. This screen simply does not call it yet.",
   },
   {
     id: "creator-workspace",

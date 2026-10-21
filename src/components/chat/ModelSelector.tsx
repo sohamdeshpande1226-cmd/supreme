@@ -114,7 +114,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
           })}
 
           <p className="px-2.5 pt-2 pb-1.5 text-[11px] leading-snug text-muted/90">
-            All of these run on the free Gemini tier.
+            All of these are fast, lightweight models.
           </p>
         </div>
       )}

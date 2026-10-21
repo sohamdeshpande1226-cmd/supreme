@@ -71,7 +71,7 @@ function getClient(): GoogleGenAI {
 
   if (!apiKey) {
     throw new GeminiConfigurationError(
-      "GEMINI_API_KEY is not set. Add it to .env.local and restart the dev server.",
+      "The server is missing its AI API key. Add it to .env.local and restart the dev server.",
     );
   }
 
@@ -175,7 +175,7 @@ export async function generateSupremeReply(
     const reply = interaction.output_text?.trim();
 
     if (!reply) {
-      throw new GeminiUpstreamError("Gemini returned an empty response.");
+      throw new GeminiUpstreamError("The AI service returned an empty response.");
     }
 
     return reply;
@@ -190,7 +190,7 @@ export async function generateSupremeReply(
     console.error("[Supreme AI] Gemini request failed:", error);
 
     throw new GeminiUpstreamError(
-      "Supreme AI could not reach Gemini right now. Please try again in a moment.",
+      "Supreme AI could not reach its AI service right now. Please try again in a moment.",
     );
   }
 }

@@ -192,8 +192,8 @@ export function SettingsPanel({ isOpen, settings, onClose }: SettingsPanelProps)
               About
             </h3>
             <p className="mt-2 text-xs leading-relaxed text-muted/90">
-              Supreme AI uses Google Gemini. Chats are stored only in this browser and are sent to
-              the Gemini API only when you send a message.
+              Supreme AI uses a cloud AI service. Chats are stored only in this browser and are
+              sent to that service only when you send a message.
             </p>
             <p className="mt-3 text-xs text-muted/90">
               Accent in use: {getAccentHex(settings.accent)}

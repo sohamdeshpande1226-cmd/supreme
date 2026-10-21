@@ -277,7 +277,7 @@ export function Sidebar({
             Settings
           </button>
 
-          <p className="px-2 pt-1 pb-1 text-[11px] text-muted/90">Powered by Google Gemini</p>
+          <p className="px-2 pt-1 pb-1 text-[11px] text-muted/90">Private to this browser</p>
         </div>
       </aside>
     </>
