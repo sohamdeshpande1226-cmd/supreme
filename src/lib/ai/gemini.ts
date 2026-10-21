@@ -14,6 +14,9 @@ import "server-only";
 import { GoogleGenAI } from "@google/genai";
 import { resolveLanguageDirective } from "./language";
 import { DEFAULT_MODEL_ID, isSupportedModel } from "./models";
+// Shared with the browser (client-safe module): the client windows requests
+// to this same size, so a long chat can never exceed the API's limits.
+import { MAX_HISTORY_MESSAGES } from "../chat/requestWindow";
 
 /**
  * Default model when the browser does not choose one.
@@ -33,20 +36,6 @@ import { DEFAULT_MODEL_ID, isSupportedModel } from "./models";
  * readable error instead of the browser aborting first.
  */
 const REQUEST_TIMEOUT_MS = 75_000;
-
-/**
- * Only the most recent turns are sent to Gemini.
- *
- * Measured on this project (same question, free tier):
- *   0 prior turns  -> ~21 input tokens  -> ~12.8 s average
- *   10 prior turns -> ~453 input tokens -> ~33.4 s average (one run hit 79 s)
- *   30 prior turns -> ~1353 input tokens -> ~26.5 s average
- *
- * Re-sending the whole conversation made every later reply dramatically
- * slower, so we keep a rolling window instead. Older messages stay visible in
- * the UI and are still saved locally.
- */
-const MAX_HISTORY_MESSAGES = 12;
 
 const SYSTEM_PROMPT = [
   "You are Supreme AI, a helpful, friendly AI assistant.",

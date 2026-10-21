@@ -6,6 +6,7 @@
  */
 
 import type { ChatMessage } from "./types";
+import { buildRequestWindow } from "./requestWindow";
 
 export interface ChatApiResult {
   reply: ChatMessage;
@@ -59,13 +60,13 @@ export async function requestAssistantReply(
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
       body: JSON.stringify({
-        // Only real conversation turns are sent, never UI notices.
-        messages: messages
-          .filter((message) => message.role !== "notice")
-          .map((message) => ({
-            role: message.role,
-            content: message.content,
-          })),
+        // Only the recent, user-aligned window is sent - never UI notices.
+        // Without this, chats longer than the server's message cap failed
+        // every send, retry and regenerate. See requestWindow.ts.
+        messages: buildRequestWindow(messages).map((message) => ({
+          role: message.role,
+          content: message.content,
+        })),
         ...(attachment ? { attachment } : {}),
         // The server re-checks this against its allowlist.
         ...(model ? { model } : {}),
