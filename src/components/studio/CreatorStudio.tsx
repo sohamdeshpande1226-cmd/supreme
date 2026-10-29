@@ -4,13 +4,17 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeftIcon, ArrowRightIcon, CloseIcon, InfoIcon } from "@/components/icons";
 import { SupremeLogo } from "@/components/brand/SupremeLogo";
 import type { ThemeId } from "@/lib/settings";
+import { cn } from "@/lib/utils";
 import { CREATOR_TOOLS, type CreatorTool } from "./studioTools";
+import { ContentWriter } from "./ContentWriter";
 
 interface CreatorStudioProps {
   isOpen: boolean;
   onClose: () => void;
   /** Chooses the logo colourway that stays legible in the active theme. */
   theme: ThemeId;
+  /** Model picked in the header, forwarded to the one tool that really writes. */
+  model?: string;
 }
 
 /**
@@ -23,8 +27,10 @@ interface CreatorStudioProps {
  *
  * Every tool is an interface only. Each panel states plainly what is missing
  * and what it would take to build it, because none of these talk to a service.
+ * The one exception is the AI Content Writer, which is wired to the same
+ * backend as chat; its card is badge-marked "Live" rather than "Preview".
  */
-export function CreatorStudio({ isOpen, onClose, theme }: CreatorStudioProps) {
+export function CreatorStudio({ isOpen, onClose, theme, model }: CreatorStudioProps) {
   const [activeToolId, setActiveToolId] = useState<string | null>(null);
   const viewRef = useRef<HTMLDivElement>(null);
 
@@ -106,7 +112,13 @@ export function CreatorStudio({ isOpen, onClose, theme }: CreatorStudioProps) {
         className="flex-1 overflow-y-auto outline-none"
       >
         {activeTool ? (
-          <ToolPanel tool={activeTool} onBack={() => setActiveToolId(null)} />
+          activeTool.id === "content-writer" ? (
+            // The one tool that is wired to the backend; every other card
+            // still opens the honest "not connected" preview below.
+            <ContentWriter model={model} onBack={() => setActiveToolId(null)} />
+          ) : (
+            <ToolPanel tool={activeTool} onBack={() => setActiveToolId(null)} />
+          )
         ) : (
           <Dashboard theme={theme} onSelect={setActiveToolId} />
         )}
@@ -124,6 +136,11 @@ function Dashboard({
   theme: ThemeId;
   onSelect: (toolId: string) => void;
 }) {
+  // Counted from the data so this sentence can never overstate (or
+  // understate) how many tools are actually connected.
+  const liveCount = CREATOR_TOOLS.filter((tool) => tool.isLive).length;
+  const totalCount = CREATOR_TOOLS.length;
+
   return (
     <div className="animate-fade mx-auto w-full max-w-6xl px-4 py-9 sm:px-8 sm:py-14">
       <div className="flex flex-col items-center text-center">
@@ -149,8 +166,9 @@ function Dashboard({
       </ul>
 
       <p className="mx-auto mt-9 max-w-xl text-center text-[12px] leading-relaxed text-muted/90">
-        All nine are interface previews. No external service is connected to
-        them, and nothing is published or uploaded on your behalf.
+        {liveCount === 0
+          ? `All ${totalCount} are interface previews. No external service is connected to them, and nothing is published or uploaded on your behalf.`
+          : `${liveCount} of ${totalCount} tools writes through the AI backend; the rest are interface previews with nothing wired behind them. Nothing is published or uploaded on your behalf.`}
       </p>
     </div>
   );
@@ -176,8 +194,15 @@ function ToolCard({ tool, onSelect }: { tool: CreatorTool; onSelect: (id: string
           <Icon width={20} height={20} strokeWidth={1.8} />
         </span>
 
-        <span className="rounded-full border border-line bg-elevated px-2 py-0.5 text-[10px] font-medium tracking-wider text-muted uppercase">
-          Preview
+        <span
+          className={cn(
+            "rounded-full border px-2 py-0.5 text-[10px] font-medium tracking-wider uppercase",
+            tool.isLive
+              ? "border-accent/40 bg-accent/10 text-accent"
+              : "border-line bg-elevated text-muted",
+          )}
+        >
+          {tool.isLive ? "Live" : "Preview"}
         </span>
       </span>
 

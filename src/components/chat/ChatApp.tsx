@@ -646,6 +646,7 @@ export function ChatApp() {
         isOpen={isCreatorStudioOpen}
         onClose={() => setCreatorStudioOpen(false)}
         theme={settings.theme}
+        model={settings.model}
       />
     </div>
   );

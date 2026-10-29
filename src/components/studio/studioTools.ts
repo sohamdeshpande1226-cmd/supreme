@@ -20,6 +20,13 @@ export interface CreatorTool {
   description: string;
   icon: ToolIcon;
   /**
+   * True only for a tool that really produces output in this build.
+   *
+   * Drives the dashboard badge, so a card can never claim more than the tool
+   * actually does. Every other tool stays a clearly-labelled preview.
+   */
+  isLive?: boolean;
+  /**
    * Capabilities that do not exist in this build.
    *
    * These are listed openly on the tool's own screen so a card never looks
@@ -141,13 +148,10 @@ export const CREATOR_TOOLS: readonly CreatorTool[] = [
     description:
       "Generate captions, hashtags, scripts, descriptions, and content ideas.",
     icon: DocumentIcon,
-    notImplemented: [
-      "Generating text from this screen",
-      "Saving drafts to a project",
-      "Hashtag and caption presets",
-    ],
+    isLive: true,
+    notImplemented: ["Saving drafts to a project", "Hashtag and caption presets"],
     needs:
-      "Writing already works in Supreme AI chat. This screen simply does not call it yet.",
+      "Connected: this screen writes through the same backend as chat, so the key stays on the server. Still missing is project storage for drafts and ready-made hashtag/caption presets.",
   },
   {
     id: "creator-workspace",

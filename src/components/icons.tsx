@@ -128,6 +128,16 @@ export function RefreshIcon(props: IconProps) {
   );
 }
 
+export function DownloadIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M12 4v11" />
+      <path d="M8 11l4 4 4-4" />
+      <path d="M5 19h14" />
+    </svg>
+  );
+}
+
 export function WaveIcon(props: IconProps) {
   return (
     <svg {...base} {...props}>
