@@ -84,6 +84,18 @@ function getClient(): GoogleGenAI {
 }
 
 /**
+ * Shared access to the configured client for OTHER server-only features
+ * (the Thumbnail Maker).
+ *
+ * The key is read, the client is cached and the missing-key error is thrown
+ * in exactly one place - here - so a second feature never duplicates any of
+ * that security-sensitive logic. Callers must be server-only modules.
+ */
+export function getSharedClient(): GoogleGenAI {
+  return getClient();
+}
+
+/**
  * Decides which model to actually call.
  *
  * A model requested by the browser is only honoured when it is on the

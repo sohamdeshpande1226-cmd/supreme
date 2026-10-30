@@ -108,13 +108,14 @@ export const CREATOR_TOOLS: readonly CreatorTool[] = [
     description:
       "Analyze uploaded videos and generate summaries and improvement suggestions.",
     icon: ChartIcon,
+    isLive: true,
     notImplemented: [
-      "Uploading or parsing a video file",
-      "Summaries, chapters and transcripts",
-      "Improvement suggestions",
+      "Analysing videos longer than 3 minutes or larger than 20 MB",
+      "Exporting timestamps as chapter or caption files",
+      "Saving analyses to a project",
     ],
     needs:
-      "A model that can read video. The attachment picker in chat accepts images, PDF and text only.",
+      "Connected: real analysis runs through the same server-side backend as chat, so the key stays on the server. MP4 and WebM clips are accepted; uploaded videos are sent to the AI service for analysis, and files it cannot process are reported plainly instead of ever being faked.",
   },
   {
     id: "sticker-studio",
@@ -134,13 +135,14 @@ export const CREATOR_TOOLS: readonly CreatorTool[] = [
     title: "AI Thumbnail Maker",
     description: "Design YouTube thumbnails and video covers.",
     icon: LayersIcon,
+    isLive: true,
     notImplemented: [
-      "Generating thumbnail images",
-      "Layout templates and text overlays",
-      "Exporting covers",
+      "Bringing your own photo as the base image",
+      "Exact pixel dimensions and multi-size export",
+      "Saving thumbnails to a project",
     ],
     needs:
-      "An image generation or layout API. None is connected, so no thumbnail is rendered from here.",
+      "Connected: the tool requests real images through the same server-side backend as chat, so the key stays on the server. Images are only produced when image generation is enabled on the account behind that server (billing turned on); until then the tool reports the service's real restriction instead of ever showing a fake result.",
   },
   {
     id: "content-writer",

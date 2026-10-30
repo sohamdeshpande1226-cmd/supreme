@@ -7,6 +7,8 @@ import type { ThemeId } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 import { CREATOR_TOOLS, type CreatorTool } from "./studioTools";
 import { ContentWriter } from "./ContentWriter";
+import { ThumbnailMaker } from "./ThumbnailMaker";
+import { VideoAnalyzer } from "./VideoAnalyzer";
 
 interface CreatorStudioProps {
   isOpen: boolean;
@@ -27,8 +29,9 @@ interface CreatorStudioProps {
  *
  * Every tool is an interface only. Each panel states plainly what is missing
  * and what it would take to build it, because none of these talk to a service.
- * The one exception is the AI Content Writer, which is wired to the same
- * backend as chat; its card is badge-marked "Live" rather than "Preview".
+ * Three exceptions are wired to the same backend as chat - the AI Content
+ * Writer, the AI Thumbnail Maker and the Video Analyzer - and their cards are
+ * badge-marked "Live" rather than "Preview".
  */
 export function CreatorStudio({ isOpen, onClose, theme, model }: CreatorStudioProps) {
   const [activeToolId, setActiveToolId] = useState<string | null>(null);
@@ -113,9 +116,18 @@ export function CreatorStudio({ isOpen, onClose, theme, model }: CreatorStudioPr
       >
         {activeTool ? (
           activeTool.id === "content-writer" ? (
-            // The one tool that is wired to the backend; every other card
-            // still opens the honest "not connected" preview below.
+            // Wired to the backend; every other card still opens the honest
+            // "not connected" preview below.
             <ContentWriter model={model} onBack={() => setActiveToolId(null)} />
+          ) : activeTool.id === "thumbnail-maker" ? (
+            // Also wired: requests real images server-side and reports the
+            // account's image-generation restriction instead of faking output.
+            <ThumbnailMaker onBack={() => setActiveToolId(null)} />
+          ) : activeTool.id === "video-analyzer" ? (
+            // Also wired: sends the chosen clip to the analysis service
+            // server-side and reports rate limits or unprocessable files
+            // honestly instead of inventing an analysis.
+            <VideoAnalyzer onBack={() => setActiveToolId(null)} />
           ) : (
             <ToolPanel tool={activeTool} onBack={() => setActiveToolId(null)} />
           )
