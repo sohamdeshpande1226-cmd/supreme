@@ -44,22 +44,26 @@ export interface CreatorTool {
 /**
  * The nine Creator Studio tools.
  *
- * Every entry is an interface only. No tool on this list talks to a service,
- * and none of them publish or upload anything on the user's behalf.
+ * Cards stay honest by construction: `isLive` marks tools that really work
+ * in this build, `notImplemented` lists capabilities that genuinely do not
+ * exist here, and `needs` says what is still missing. A description never
+ * promises more than the tool behind it does, and nothing on this list posts
+ * or publishes anything on the user's behalf.
  */
 export const CREATOR_TOOLS: readonly CreatorTool[] = [
   {
     id: "photo-studio",
     title: "Photo Studio",
-    description: "Edit photos, remove backgrounds, and enhance images.",
+    description: "Crop, resize, tune colours, layer text and shapes, and export - all inside your browser.",
     icon: ImageIcon,
+    isLive: true,
     notImplemented: [
-      "Background removal",
-      "Auto-enhance, retouch and filters",
-      "Resize, crop and export",
+      "Background removal and AI retouching",
+      "Curves, hue shading and per-channel colour tools",
+      "Editable project files (PSD) - imports and exports",
     ],
     needs:
-      "An image editing or vision model. This build connects to no image API, so no edit can be produced here.",
+      "Nothing to connect: every edit runs on a local canvas, so no upload, no key and no service are involved. Still missing are background removal and AI retouching, which would need an image-editing model this build does not have.",
   },
   {
     id: "video-studio",

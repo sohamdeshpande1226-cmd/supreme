@@ -265,3 +265,22 @@ body {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
+
+/*
+  Photo Studio workspace.
+
+  The checkerboard sits behind the editing canvas so transparent pixels read
+  as transparent instead of as white - the honest way to show a PNG with
+  alpha before it is exported.
+*/
+.photo-checker {
+  background-color: #f4f4f9;
+  background-image: conic-gradient(#dcdce6 0% 25%, #f8f8fc 0% 50%);
+  background-size: 18px 18px;
+  background-position: 0 0;
+}
+
+/* Adjustment and opacity sliders pick up the accent colour everywhere. */
+.photo-range {
+  accent-color: var(--color-accent);
+}

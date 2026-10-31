@@ -9,6 +9,7 @@ import { CREATOR_TOOLS, type CreatorTool } from "./studioTools";
 import { ContentWriter } from "./ContentWriter";
 import { ThumbnailMaker } from "./ThumbnailMaker";
 import { VideoAnalyzer } from "./VideoAnalyzer";
+import { PhotoStudio } from "./PhotoStudio";
 
 interface CreatorStudioProps {
   isOpen: boolean;
@@ -27,11 +28,12 @@ interface CreatorStudioProps {
  * id, so going back is a single value change and the browser-like back button
  * is always the same control.
  *
- * Every tool is an interface only. Each panel states plainly what is missing
- * and what it would take to build it, because none of these talk to a service.
- * Three exceptions are wired to the same backend as chat - the AI Content
- * Writer, the AI Thumbnail Maker and the Video Analyzer - and their cards are
- * badge-marked "Live" rather than "Preview".
+ * Most tools are interface only: each panel states plainly what is missing
+ * and what it would take to build it. Four exceptions actually work - the AI
+ * Content Writer, the AI Thumbnail Maker and the Video Analyzer talk to the
+ * same backend as chat, while the Photo Studio edits locally on a canvas
+ * without sending anything anywhere - and their cards are badge-marked
+ * "Live" rather than "Preview".
  */
 export function CreatorStudio({ isOpen, onClose, theme, model }: CreatorStudioProps) {
   const [activeToolId, setActiveToolId] = useState<string | null>(null);
@@ -128,6 +130,11 @@ export function CreatorStudio({ isOpen, onClose, theme, model }: CreatorStudioPr
             // server-side and reports rate limits or unprocessable files
             // honestly instead of inventing an analysis.
             <VideoAnalyzer onBack={() => setActiveToolId(null)} />
+          ) : activeTool.id === "photo-studio" ? (
+            // The fourth exception: a local editor. No request leaves the
+            // tab - photoLogic/photoEditor do the maths, the canvas draws
+            // it, and exports come straight from the same paint path.
+            <PhotoStudio onBack={() => setActiveToolId(null)} />
           ) : (
             <ToolPanel tool={activeTool} onBack={() => setActiveToolId(null)} />
           )
@@ -180,7 +187,7 @@ function Dashboard({
       <p className="mx-auto mt-9 max-w-xl text-center text-[12px] leading-relaxed text-muted/90">
         {liveCount === 0
           ? `All ${totalCount} are interface previews. No external service is connected to them, and nothing is published or uploaded on your behalf.`
-          : `${liveCount} of ${totalCount} tools writes through the AI backend; the rest are interface previews with nothing wired behind them. Nothing is published or uploaded on your behalf.`}
+          : `${liveCount} of ${totalCount} tools are live in this build - wired, tested, and honest about failures. The rest are interface previews with nothing wired behind them. Nothing is published or uploaded on your behalf.`}
       </p>
     </div>
   );
