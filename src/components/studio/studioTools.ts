@@ -54,7 +54,8 @@ export const CREATOR_TOOLS: readonly CreatorTool[] = [
   {
     id: "photo-studio",
     title: "Photo Studio",
-    description: "Crop, resize, tune colours, layer text and shapes, and export - all inside your browser.",
+    description:
+      "Crop, resize with presets, tune colours, add text, shapes and stickers, build collages, and export - all inside your browser.",
     icon: ImageIcon,
     isLive: true,
     notImplemented: [

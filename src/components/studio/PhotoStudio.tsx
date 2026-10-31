@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ComponentType, SVGProps } from "react";
 import {
   ArrowDownIcon,
@@ -14,15 +14,18 @@ import {
   EyeOffIcon,
   FlipHIcon,
   FlipVIcon,
+  GridIcon,
   ImageIcon,
   InfoIcon,
   LockIcon,
   PlusIcon,
   RedoIcon,
+  RefreshIcon,
   ResizeIcon,
   RotateCwIcon,
   ShapeIcon,
   SlidersIcon,
+  StarIcon,
   TextIcon,
   TrashIcon,
   UndoIcon,
@@ -72,18 +75,30 @@ import {
   validateImageDimensions,
 } from "@/lib/photoLogic";
 import {
+  type CollageLayout,
   type EditTransformAction,
   type EditorLayer,
   type LayerPatch,
   type PhotoDocument,
   type ShapeKind,
+  COLLAGE_GAP_MAX,
+  COLLAGE_LAYOUTS,
+  COLLAGE_SIZE,
+  DEFAULT_TEXT_SHADOW,
   PHOTO_FONT_STACK,
+  SIZE_PRESETS,
+  STICKERS,
   addShapeLayer,
   addTextLayer,
   applyCrop,
   applyFilterPreset,
+  applySizePreset,
   applyTransform,
+  collageSlotCount,
+  collageSlotRects,
+  coverRect,
   createDocument,
+  getSticker,
   hitTestLayers,
   newLayerId,
   resizeDocument,
@@ -95,7 +110,23 @@ import {
 } from "@/lib/photoEditor";
 
 /** The tool currently driving the canvas interaction and the side panel. */
-type EditorTool = "move" | "crop" | "adjust" | "text" | "shape" | "resize" | "export";
+type EditorTool =
+  | "move"
+  | "crop"
+  | "adjust"
+  | "text"
+  | "shape"
+  | "stickers"
+  | "collage"
+  | "resize"
+  | "export";
+
+/** A collage in progress: its layout, gap, and one decoded photo per slot. */
+type CollageState = {
+  layout: CollageLayout;
+  gap: number;
+  slots: (HTMLCanvasElement | null)[];
+};
 
 type Corner = "nw" | "ne" | "sw" | "se";
 
@@ -118,19 +149,42 @@ const TOOLS: ReadonlyArray<{
   id: EditorTool;
   label: string;
   Icon: ComponentType<SVGProps<SVGSVGElement>>;
+  title: string;
 }> = [
-  { id: "move", label: "Move", Icon: CursorIcon },
-  { id: "crop", label: "Crop", Icon: CropIcon },
-  { id: "adjust", label: "Adjust", Icon: SlidersIcon },
-  { id: "text", label: "Text", Icon: TextIcon },
-  { id: "shape", label: "Shapes", Icon: ShapeIcon },
-  { id: "resize", label: "Resize", Icon: ResizeIcon },
-  { id: "export", label: "Export", Icon: DownloadIcon },
+  { id: "move", label: "Move", Icon: CursorIcon, title: "Move and edit layers" },
+  { id: "crop", label: "Crop", Icon: CropIcon, title: "Crop the photo" },
+  { id: "adjust", label: "Adjust", Icon: SlidersIcon, title: "Tune colours and looks" },
+  { id: "text", label: "Text", Icon: TextIcon, title: "Add a text layer" },
+  { id: "shape", label: "Shapes", Icon: ShapeIcon, title: "Add rectangles, ovals and triangles" },
+  { id: "stickers", label: "Stickers", Icon: StarIcon, title: "Add star, heart, bolt and more" },
+  { id: "collage", label: "Collage", Icon: GridIcon, title: "Join 2, 3 or 4 photos" },
+  { id: "resize", label: "Resize", Icon: ResizeIcon, title: "Canvas size and presets" },
+  { id: "export", label: "Export", Icon: DownloadIcon, title: "Download the finished image" },
 ];
 
 /** Stated on the canvas and the export panel - true of every action here. */
 const LOCAL_NOTE =
   "Everything runs on a canvas inside this browser tab. Your photo is never uploaded anywhere.";
+
+/* Quick-start coaching strip: shown until the reader dismisses it, remembered
+   in localStorage. Read through useSyncExternalStore so the server can render
+   (assuming "not dismissed") without a hydration mismatch, and the strip
+   re-renders the moment the dismiss event fires. */
+const GUIDE_DISMISSED_KEY = "supreme-photo-guide-dismissed";
+const GUIDE_DISMISSED_EVENT = "supreme-photo-guide-dismissed";
+
+function readGuideDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(GUIDE_DISMISSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function subscribeToGuideDismissal(onStoreChange: () => void): () => void {
+  window.addEventListener(GUIDE_DISMISSED_EVENT, onStoreChange);
+  return () => window.removeEventListener(GUIDE_DISMISSED_EVENT, onStoreChange);
+}
 
 /**
  * The working Photo Studio, reached from its card in Creator Studio.
@@ -171,8 +225,20 @@ export function PhotoStudio({ onBack }: { onBack: () => void }) {
   const [heightInput, setHeightInput] = useState("");
   const [lockAspect, setLockAspect] = useState(true);
 
+  /**
+   * The collage being assembled, when the Collage tool is in use. The slot
+   * photos are decoded canvases kept OUTSIDE the document (history snapshots
+   * must never carry pixels); the visible source is recomposed from them.
+   * `collageRef` mirrors this state synchronously so a rapid second drop reads
+   * the committed slots instead of a stale render closure (see addPhotoToSlot).
+   */
+  const [collage, setCollage] = useState<CollageState | null>(null);
+  const collageRef = useRef<CollageState | null>(null);
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const collageInputRef = useRef<HTMLInputElement | null>(null);
+  const collageSlotRef = useRef<number>(0);
   const dragRef = useRef<DragState | null>(null);
   const boundsRef = useRef<Map<string, CanvasBounds>>(new Map());
 
@@ -181,6 +247,22 @@ export function PhotoStudio({ onBack }: { onBack: () => void }) {
   const selected = selectedId !== null ? doc.layers.find((l) => l.id === selectedId) ?? null : null;
   const exportMeta = getExportFormat(exportFormat) ?? EXPORT_FORMATS[0]!;
   const activePresetId = matchPreset(doc.adjustments);
+
+  // The quick-start strip hides itself for this browser once dismissed.
+  const guideDismissed = useSyncExternalStore(
+    subscribeToGuideDismissal,
+    readGuideDismissed,
+    () => false,
+  );
+
+  function dismissGuide() {
+    try {
+      window.localStorage.setItem(GUIDE_DISMISSED_KEY, "1");
+    } catch {
+      /* private mode - the strip simply reappears next time */
+    }
+    window.dispatchEvent(new Event(GUIDE_DISMISSED_EVENT));
+  }
 
   /**
    * The single paint path: whatever the tool needs, drawn from the document
@@ -213,7 +295,16 @@ export function PhotoStudio({ onBack }: { onBack: () => void }) {
 
   /* --- File handling ---------------------------------------------------- */
 
-  async function loadFile(file: File) {
+  /**
+   * Validates and decodes a picked file to a canvas, applying the same type,
+   * attachment and dimension rules the main photo load uses. Shared by the
+   * single-photo open and every collage slot so there is one rule path.
+   */
+  async function decodeToCanvas(
+    file: File,
+  ): Promise<
+    { ok: true; canvas: HTMLCanvasElement; notice: string | null } | { ok: false; error: string }
+  > {
     const typeProblem = isImageMimeType(normaliseMimeType(file.type))
       ? null
       : "Unsupported file type. This editor opens PNG, JPG and WEBP images.";
@@ -221,16 +312,7 @@ export function PhotoStudio({ onBack }: { onBack: () => void }) {
       typeProblem ??
       validateAttachment({ name: file.name, mimeType: file.type, size: file.size });
 
-    if (problem) {
-      setFailure(problem);
-      setNotice(null);
-      return;
-    }
-
-    setBusy("loading");
-    setFailure(null);
-    setNotice(null);
-    setFeedback(null);
+    if (problem) return { ok: false, error: problem };
 
     const objectUrl = URL.createObjectURL(file);
 
@@ -244,18 +326,15 @@ export function PhotoStudio({ onBack }: { onBack: () => void }) {
 
       let width = image.naturalWidth;
       let height = image.naturalHeight;
+      let notice: string | null = null;
 
       const dimensions = validateImageDimensions({ width, height });
       if (!dimensions.ok) {
         const scaled = clampDimensionsToMax({ width, height });
-        if (!scaled.scaled) {
-          setFailure(dimensions.error);
-          return;
-        }
-        setNotice(
+        if (!scaled.scaled) return { ok: false, error: dimensions.error };
+        notice =
           `That image is larger than this editor supports, so it was opened at ` +
-            `${scaled.width} x ${scaled.height} pixels instead of ${width} x ${height}.`,
-        );
+          `${scaled.width} x ${scaled.height} pixels instead of ${width} x ${height}.`;
         width = scaled.width;
         height = scaled.height;
       }
@@ -265,28 +344,178 @@ export function PhotoStudio({ onBack }: { onBack: () => void }) {
       canvas.height = height;
       const context = canvas.getContext("2d");
       if (!context) {
-        setFailure("Your browser could not create a canvas to edit on.");
-        return;
+        return { ok: false, error: "Your browser could not create a canvas to edit on." };
       }
       context.drawImage(image, 0, 0, width, height);
 
-      setSource(canvas);
-      setSourceMime(normaliseMimeType(file.type));
-      setOriginalName(file.name);
-      setHistory(createHistory(createDocument(width, height)));
-      setWidthInput(String(width));
-      setHeightInput(String(height));
-      setSelectedId(null);
-      setCropDraft(null);
-      setTool("move");
+      return { ok: true, canvas, notice };
     } catch {
-      setFailure(
-        "That file could not be decoded as an image. It may be damaged or an unsupported variant.",
-      );
+      return {
+        ok: false,
+        error: "That file could not be decoded as an image. It may be damaged or an unsupported variant.",
+      };
     } finally {
       URL.revokeObjectURL(objectUrl);
-      setBusy(null);
     }
+  }
+
+  async function loadFile(file: File) {
+    setBusy("loading");
+    setFailure(null);
+    setNotice(null);
+    setFeedback(null);
+
+    const result = await decodeToCanvas(file);
+    setBusy(null);
+
+    if (!result.ok) {
+      setFailure(result.error);
+      return;
+    }
+
+    if (result.notice) setNotice(result.notice);
+
+    setSource(result.canvas);
+    setSourceMime(normaliseMimeType(file.type));
+    setOriginalName(file.name);
+    setHistory(createHistory(createDocument(result.canvas.width, result.canvas.height)));
+    setWidthInput(String(result.canvas.width));
+    setHeightInput(String(result.canvas.height));
+    setSelectedId(null);
+    setCropDraft(null);
+    setCollage(null);
+    collageRef.current = null;
+    setTool("move");
+  }
+
+  /* --- Collage ----------------------------------------------------------- */
+
+  /**
+   * Paints a collage state onto a fresh COLLAGE_SIZE canvas: a solid backing
+   * fills the gaps, then each slot's photo is cover-fitted into its rect.
+   * Empty slots simply show the backing colour - visible and honest.
+   */
+  function composeCollage(state: CollageState): HTMLCanvasElement {
+    const canvas = document.createElement("canvas");
+    canvas.width = COLLAGE_SIZE;
+    canvas.height = COLLAGE_SIZE;
+    const context = canvas.getContext("2d");
+
+    if (context) {
+      context.fillStyle = "#0d0d16";
+      context.fillRect(0, 0, COLLAGE_SIZE, COLLAGE_SIZE);
+
+      const rects = collageSlotRects(state.layout, COLLAGE_SIZE, COLLAGE_SIZE, state.gap);
+      rects.forEach((rect, index) => {
+        const photo = state.slots[index] ?? null;
+        if (!photo) return;
+        const crop = coverRect(photo, rect);
+        context.drawImage(
+          photo,
+          crop.x,
+          crop.y,
+          crop.width,
+          crop.height,
+          rect.x,
+          rect.y,
+          rect.width,
+          rect.height,
+        );
+      });
+    }
+
+    return canvas;
+  }
+
+  /**
+   * Commits a collage state: recomposes the visible source and, when the
+   * canvas size just changed (a fresh or re-laid-out collage), resets the
+   * document to that square so crop/resize maths stays consistent.
+   */
+  function applyCollageState(next: CollageState, options: { reset: boolean }) {
+    const composed = composeCollage(next);
+    setCollage(next);
+    collageRef.current = next;
+    setSource(composed);
+
+    if (options.reset) {
+      setHistory(createHistory(createDocument(COLLAGE_SIZE, COLLAGE_SIZE)));
+      setWidthInput(String(COLLAGE_SIZE));
+      setHeightInput(String(COLLAGE_SIZE));
+      setSelectedId(null);
+    }
+  }
+
+  /** Starts a collage: the current photo (if any) lands in the first slot. */
+  function startCollage(layout: CollageLayout) {
+    const count = collageSlotCount(layout);
+    const slots: (HTMLCanvasElement | null)[] = Array.from({ length: count }, () => null);
+    if (source) slots[0] = source;
+
+    applyCollageState({ layout, gap: 12, slots }, { reset: true });
+    setNotice(
+      source
+        ? "Collage started - your current photo is in the first slot. Fill the rest below."
+        : "Collage started. Fill each slot with a photo below.",
+    );
+  }
+
+  function changeCollageLayout(layout: CollageLayout) {
+    const current = collageRef.current;
+    if (!current) {
+      startCollage(layout);
+      return;
+    }
+
+    const count = collageSlotCount(layout);
+    const slots = Array.from({ length: count }, (_, index) => current.slots[index] ?? null);
+    // Same canvas size, so the document (and any layers) carry over untouched.
+    applyCollageState({ ...current, layout, slots }, { reset: false });
+    setTool("collage");
+  }
+
+  function changeCollageGap(gap: number) {
+    const current = collageRef.current;
+    if (!current) return;
+    applyCollageState({ ...current, gap }, { reset: false });
+    setTool("collage");
+  }
+
+  /** Opens the file picker aimed at one collage slot. */
+  function pickCollageSlot(index: number) {
+    collageSlotRef.current = index;
+    collageInputRef.current?.click();
+  }
+
+  /** Decodes a photo and drops it into one collage slot. */
+  async function addPhotoToSlot(index: number, file: File) {
+    setBusy("loading");
+    setFailure(null);
+
+    const result = await decodeToCanvas(file);
+    setBusy(null);
+
+    if (!result.ok) {
+      setFailure(result.error);
+      return;
+    }
+    if (result.notice) setNotice(result.notice);
+
+    // Read through the ref, not the render closure: two drops fired in quick
+    // succession both captured the same old `collage`, and the slower one would
+    // otherwise clobber the faster one's slot. The ref always holds the last
+    // committed state, so each apply lands on top of the other.
+    const base = collageRef.current ?? {
+      layout: "2" as CollageLayout,
+      gap: 12,
+      slots: [null, null],
+    };
+    const slots = [...base.slots];
+    while (slots.length <= index) slots.push(null);
+    slots[index] = result.canvas;
+
+    applyCollageState({ ...base, slots }, { reset: collageRef.current === null });
+    setTool("collage");
   }
 
   /* --- History ---------------------------------------------------------- */
@@ -400,6 +629,23 @@ export function PhotoStudio({ onBack }: { onBack: () => void }) {
     setTool("move");
   }
 
+  /** Adds a sticker - same shape-layer machinery, different catalogue id. */
+  function handleAddSticker(id: string) {
+    const sticker = getSticker(id);
+    if (!sticker) return;
+    handleAddShape(sticker.id as ShapeKind);
+  }
+
+  /** Puts every edit back to the freshly opened photo. */
+  function resetAll() {
+    if (!source) return;
+    const fresh = createDocument(doc.sourceWidth, doc.sourceHeight);
+    applyDoc(fresh);
+    setSelectedId(null);
+    setCropDraft(null);
+    setNotice("All edits were reset - the photo is back to its original state.");
+  }
+
   function patchSelected(patch: LayerPatch, coalesceKey?: string) {
     if (selectedId === null) return;
     applyDoc(updateLayer(doc, selectedId, patch), coalesceKey);
@@ -417,20 +663,31 @@ export function PhotoStudio({ onBack }: { onBack: () => void }) {
 
   /* --- Export ----------------------------------------------------------- */
 
-  const exportWarningsList = useMemo(
-    () =>
-      exportWarnings(
-        { format: exportFormat, quality: exportQuality },
-        {
-          hasAlpha: sourceMime !== "image/jpeg" || doc.layers.length > 0,
-          sourceWidth: doc.sourceWidth,
-          sourceHeight: doc.sourceHeight,
-          outputWidth: doc.outputWidth,
-          outputHeight: doc.outputHeight,
-        },
-      ),
-    [exportFormat, exportQuality, sourceMime, doc],
-  );
+  const exportWarningsList = useMemo(() => {
+    const warnings = exportWarnings(
+      { format: exportFormat, quality: exportQuality },
+      {
+        hasAlpha: sourceMime !== "image/jpeg" || doc.layers.length > 0,
+        sourceWidth: doc.sourceWidth,
+        sourceHeight: doc.sourceHeight,
+        outputWidth: doc.outputWidth,
+        outputHeight: doc.outputHeight,
+      },
+    );
+
+    // An unfilled collage slot exports as the backing colour - say so first.
+    if (collage) {
+      const empty = collage.slots.filter((slot) => slot === null).length;
+      if (empty > 0) {
+        warnings.unshift(
+          `${empty} collage ${empty === 1 ? "slot is" : "slots are"} still empty - ` +
+            `they export as a dark panel.`,
+        );
+      }
+    }
+
+    return warnings;
+  }, [exportFormat, exportQuality, sourceMime, doc, collage]);
 
   async function handleExport() {
     if (!source) return;
@@ -821,8 +1078,134 @@ export function PhotoStudio({ onBack }: { onBack: () => void }) {
         selection panel.
       </p>
     </Section>
+  ) : tool === "stickers" ? (
+    <Section title="Stickers">
+      <div className="grid grid-cols-4 gap-2">
+        {STICKERS.map((sticker) => (
+          <button
+            key={sticker.id}
+            type="button"
+            title={`Add ${sticker.name.toLowerCase()}`}
+            onClick={() => handleAddSticker(sticker.id)}
+            className="flex flex-col items-center gap-1 rounded-xl border border-line bg-elevated px-1 py-2.5 text-[10px] font-medium text-ink transition-colors hover:border-accent/50 hover:bg-elevated active:scale-95"
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" className="text-accent">
+              <path d={sticker.path} fill="currentColor" />
+            </svg>
+            {sticker.name}
+          </button>
+        ))}
+      </div>
+      <p className="text-[12px] leading-relaxed text-muted">
+        Stickers land in the centre of the canvas. Drag them into place, then recolour or resize
+        them from the Move tool&apos;s selection panel - just like any other layer.
+      </p>
+    </Section>
+  ) : tool === "collage" ? (
+    <>
+      <Section title="Layout">
+        <div className="grid grid-cols-3 gap-1.5">
+          {COLLAGE_LAYOUTS.map((layout) => (
+            <Chip
+              key={layout.id}
+              active={collage?.layout === layout.id}
+              onClick={() => changeCollageLayout(layout.id)}
+            >
+              {layout.label}
+            </Chip>
+          ))}
+        </div>
+        {!collage && (
+          <p className="text-[12px] leading-relaxed text-muted">
+            Pick a layout to start. Your current photo fills the first slot; add more photos to
+            the empty slots below.
+          </p>
+        )}
+      </Section>
+
+      {collage && (
+        <>
+          <Section title={`Spacing - ${collage.gap}px`}>
+            <input
+              type="range"
+              min={0}
+              max={COLLAGE_GAP_MAX}
+              step={2}
+              value={collage.gap}
+              onChange={(event) => changeCollageGap(Number(event.target.value))}
+              aria-label="Gap between photos"
+              className="photo-range w-full"
+            />
+            <p className="text-[11.5px] leading-relaxed text-muted">
+              Space between the photos. Layers you add stay on top of the whole collage.
+            </p>
+          </Section>
+
+          <Section title="Photos">
+            <ul className="space-y-1.5 p-0">
+              {collage.slots.map((slot, index) => (
+                <li
+                  key={index}
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "copy";
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const file = event.dataTransfer.files?.[0];
+                    if (file) void addPhotoToSlot(index, file);
+                  }}
+                  className="flex items-center gap-2 rounded-lg border border-line bg-elevated/50 px-2 py-1.5 transition-colors hover:border-accent/40"
+                >
+                  <ImageIcon width={14} height={14} className="shrink-0 text-muted" />
+                  <span className="flex-1 text-[12px] text-ink">
+                    Photo {index + 1}
+                    {slot === null && <span className="text-muted"> - empty</span>}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => pickCollageSlot(index)}
+                    title={`Choose a photo for slot ${index + 1} (or drop one on this row)`}
+                    className="rounded-lg border border-line bg-elevated px-2.5 py-1 text-[11.5px] font-medium text-ink transition-colors hover:border-accent/50"
+                  >
+                    {slot === null ? "Add photo" : "Replace"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <p className="text-[11.5px] leading-relaxed text-muted">
+              Drop an image on a row to fill it, or click Add photo. Each photo covers its slot and
+              is cropped to fit, so nothing stretches. Empty slots export as a dark panel.
+            </p>
+          </Section>
+        </>
+      )}
+    </>
   ) : tool === "resize" ? (
     <>
+      <Section title="Size presets">
+        <div className="grid grid-cols-2 gap-1.5">
+          {SIZE_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              title={`${preset.width} x ${preset.height} px - applies in one click`}
+              onClick={() => applyDoc(applySizePreset(doc, preset.id))}
+              className="flex flex-col items-start rounded-xl border border-line bg-elevated px-2.5 py-2 text-left transition-colors hover:border-accent/50 active:scale-95"
+            >
+              <span className="text-[12px] font-medium text-ink">{preset.label}</span>
+              <span className="text-[10.5px] text-muted">
+                {preset.width} x {preset.height}
+              </span>
+            </button>
+          ))}
+        </div>
+        <p className="text-[11.5px] leading-relaxed text-muted">
+          One click sets the canvas to that size and scales your layers to match. The photo keeps
+          its proportions and fills the new canvas.
+        </p>
+      </Section>
+
       <Section title="Exact size">
         <div className="grid grid-cols-2 gap-2">
           <label className="block">
@@ -1271,6 +1654,114 @@ export function PhotoStudio({ onBack }: { onBack: () => void }) {
                   </Chip>
                 ))}
               </div>
+
+              <div className="rounded-xl border border-line bg-elevated/40 p-2.5">
+                <label className="flex items-center justify-between gap-2 text-[12px] text-ink">
+                  Shadow
+                  <input
+                    type="checkbox"
+                    checked={selected.text.shadow !== null}
+                    disabled={selected.locked}
+                    onChange={(event) =>
+                      patchSelected({
+                        text: { shadow: event.target.checked ? { ...DEFAULT_TEXT_SHADOW } : null },
+                      })
+                    }
+                    className="accent-[var(--color-accent)]"
+                  />
+                </label>
+
+                {selected.text.shadow && (
+                  <div className="mt-2.5 space-y-2.5">
+                    <label className="block">
+                      <span className="block text-[11px] text-muted">Shadow colour</span>
+                      <input
+                        type="color"
+                        value={selected.text.shadow.color}
+                        disabled={selected.locked}
+                        onChange={(event) =>
+                          patchSelected(
+                            { text: { shadow: { color: event.target.value } } },
+                            `shadow-color:${selected.id}`,
+                          )
+                        }
+                        aria-label="Shadow colour"
+                        className="mt-1 h-8 w-full cursor-pointer rounded-lg border border-line bg-elevated/50 disabled:opacity-40"
+                      />
+                    </label>
+
+                    <label className="block">
+                      <span className="flex items-baseline justify-between text-[11px] text-muted">
+                        Shadow blur
+                        <span>{selected.text.shadow.blur}px</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={64}
+                        step={1}
+                        value={selected.text.shadow.blur}
+                        disabled={selected.locked}
+                        onChange={(event) =>
+                          patchSelected(
+                            { text: { shadow: { blur: Number(event.target.value) } } },
+                            `shadow-blur:${selected.id}`,
+                          )
+                        }
+                        aria-label="Shadow blur"
+                        className="photo-range mt-1 w-full disabled:opacity-40"
+                      />
+                    </label>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block">
+                        <span className="flex items-baseline justify-between text-[11px] text-muted">
+                          Shadow X
+                          <span>{selected.text.shadow.x}</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={-32}
+                          max={32}
+                          step={1}
+                          value={selected.text.shadow.x}
+                          disabled={selected.locked}
+                          onChange={(event) =>
+                            patchSelected(
+                              { text: { shadow: { x: Number(event.target.value) } } },
+                              `shadow-x:${selected.id}`,
+                            )
+                          }
+                          aria-label="Shadow horizontal offset"
+                          className="photo-range mt-1 w-full disabled:opacity-40"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="flex items-baseline justify-between text-[11px] text-muted">
+                          Shadow Y
+                          <span>{selected.text.shadow.y}</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={-32}
+                          max={32}
+                          step={1}
+                          value={selected.text.shadow.y}
+                          disabled={selected.locked}
+                          onChange={(event) =>
+                            patchSelected(
+                              { text: { shadow: { y: Number(event.target.value) } } },
+                              `shadow-y:${selected.id}`,
+                            )
+                          }
+                          aria-label="Shadow vertical offset"
+                          className="photo-range mt-1 w-full disabled:opacity-40"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
             </>
           )}
 
@@ -1347,13 +1838,13 @@ export function PhotoStudio({ onBack }: { onBack: () => void }) {
         )}
 
         <div className="flex flex-wrap items-center gap-1 sm:mx-auto" role="group" aria-label="Editing tools">
-          {TOOLS.map(({ id, label, Icon }) => (
+          {TOOLS.map(({ id, label, Icon, title }) => (
             <button
               key={id}
               type="button"
               disabled={!hasImage}
               aria-pressed={tool === id}
-              title={label}
+              title={title}
               onClick={() => handleToolChange(id)}
               className={cn(
                 "flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition-colors active:scale-95 disabled:cursor-not-allowed disabled:opacity-40",
@@ -1374,6 +1865,13 @@ export function PhotoStudio({ onBack }: { onBack: () => void }) {
           </RailButton>
           <RailButton label="Redo (Ctrl+Shift+Z)" disabled={!canRedo(history)} onClick={redo}>
             <RedoIcon width={16} height={16} />
+          </RailButton>
+          <RailButton
+            label="Reset all edits"
+            disabled={!hasImage || (!canUndo(history) && !canRedo(history))}
+            onClick={resetAll}
+          >
+            <RefreshIcon width={16} height={16} />
           </RailButton>
         </div>
       </header>
@@ -1404,6 +1902,25 @@ export function PhotoStudio({ onBack }: { onBack: () => void }) {
             onClick={() => setFailure(null)}
             aria-label="Dismiss error"
             className="rounded p-0.5 text-red-300 transition-colors hover:text-red-200"
+          >
+            <CloseIcon width={13} height={13} />
+          </button>
+        </div>
+      )}
+
+      {!guideDismissed && hasImage && (
+        <div className="flex items-start gap-2 border-b border-line bg-accent/[0.06] px-4 py-2">
+          <InfoIcon width={14} height={14} className="mt-0.5 shrink-0 text-accent" />
+          <p className="flex-1 text-[12px] leading-relaxed text-muted">
+            <span className="font-medium text-ink">Quick start:</span> Drop a photo on the canvas,
+            pick a tool above (Crop, Text, Stickers, Collage), edit, then Export. Everything undoes
+            with the arrow buttons - and nothing ever leaves this browser.
+          </p>
+          <button
+            type="button"
+            onClick={dismissGuide}
+            aria-label="Dismiss quick start tip"
+            className="rounded p-0.5 text-muted transition-colors hover:text-ink"
           >
             <CloseIcon width={13} height={13} />
           </button>
@@ -1511,6 +2028,18 @@ export function PhotoStudio({ onBack }: { onBack: () => void }) {
         onChange={(event) => {
           const file = event.target.files?.[0];
           if (file) void loadFile(file);
+          event.target.value = "";
+        }}
+      />
+      <input
+        ref={collageInputRef}
+        type="file"
+        accept={IMAGE_INPUT_ACCEPT}
+        aria-label="Choose a photo for this collage slot"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) void addPhotoToSlot(collageSlotRef.current, file);
           event.target.value = "";
         }}
       />
@@ -1728,6 +2257,19 @@ function drawTextLayer(
   context.textBaseline = "top";
   context.fillStyle = text.color;
 
+  // The optional drop shadow, applied to every line of this layer.
+  if (text.shadow) {
+    context.shadowColor = text.shadow.color;
+    context.shadowBlur = text.shadow.blur;
+    context.shadowOffsetX = text.shadow.x;
+    context.shadowOffsetY = text.shadow.y;
+  } else {
+    context.shadowColor = "transparent";
+    context.shadowBlur = 0;
+    context.shadowOffsetX = 0;
+    context.shadowOffsetY = 0;
+  }
+
   let widest = 0;
   for (const line of lines) widest = Math.max(widest, context.measureText(line).width);
 
@@ -1764,6 +2306,28 @@ function drawShapeLayer(
   const style = layer.shape;
 
   context.fillStyle = style.fill;
+
+  // Stickers are SVG path data on a 24x24 grid, scaled into the layer box.
+  const sticker = getSticker(style.shape);
+  if (sticker) {
+    const path = new Path2D(sticker.path);
+    const scaleX = width / 24;
+    const scaleY = height / 24;
+    context.save();
+    context.translate(x, y);
+    context.scale(scaleX, scaleY);
+    context.fill(path);
+    if (style.strokeWidth > 0 && style.stroke.length > 0) {
+      context.strokeStyle = style.stroke;
+      // Counter the non-uniform scale so the outline stays even.
+      context.lineWidth = style.strokeWidth / Math.max(scaleX, scaleY);
+      context.stroke(path);
+    }
+    context.restore();
+    rememberBounds(bounds, layer.id, { x, y, width, height });
+    return;
+  }
+
   context.beginPath();
 
   if (style.shape === "ellipse") {

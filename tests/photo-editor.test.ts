@@ -26,14 +26,29 @@ import {
 } from "../src/lib/photoLogic.ts";
 import {
   PHOTO_FONT_STACK,
+  SIZE_PRESETS,
+  STICKERS,
+  COLLAGE_LAYOUTS,
+  COLLAGE_SIZE,
+  DEFAULT_TEXT_SHADOW,
+  MAX_SHADOW_BLUR,
+  MAX_SHADOW_OFFSET,
+  MIN_SHADOW_BLUR,
+  MIN_SHADOW_OFFSET,
   addShapeLayer,
   addTextLayer,
   applyCrop,
   applyFilterPreset,
+  applySizePreset,
   applyTransform,
+  collageSlotCount,
+  collageSlotRects,
+  coverRect,
   createDocument,
   cropSize,
+  getSticker,
   hitTestLayers,
+  isStickerId,
   newLayerId,
   resizeDocument,
   resolveResize,
@@ -440,4 +455,263 @@ test("photoEditor: the module source names no provider", () => {
   const source = readFileSync(path.join(ROOT, "src", "lib", "photoEditor.ts"), "utf8");
   assert.doesNotMatch(source, /gemini/i);
   assert.ok(PHOTO_FONT_STACK.includes("system-ui"), "text renders on system fonts only");
+});
+
+// ---------------------------------------------------------------------------
+// Size presets (Phase 3)
+// ---------------------------------------------------------------------------
+
+test("presets: the four publishing sizes are exact and one-click", () => {
+  assert.deepEqual(
+    SIZE_PRESETS.map((preset) => [preset.id, preset.width, preset.height]),
+    [
+      ["youtube-thumb", 1280, 720],
+      ["ig-square", 1080, 1080],
+      ["ig-portrait", 1080, 1350],
+      ["ig-story", 1080, 1920],
+    ],
+  );
+
+  const doc = createDocument(400, 300);
+  const preset = SIZE_PRESETS.find((entry) => entry.id === "youtube-thumb")!;
+  const applied = applySizePreset(doc, preset.id);
+
+  assert.equal(applied.outputWidth, 1280);
+  assert.equal(applied.outputHeight, 720);
+});
+
+test("presets: applying one scales layers like a resize, unknown id is a no-op", () => {
+  const doc = createDocument(400, 300);
+  const id = newLayerId(doc);
+  const placed = updateLayer(addTextLayer(doc), id, { x: 10, y: 20, width: 50, height: 30 });
+
+  const applied = applySizePreset(placed, "ig-square");
+  const manual = resizeDocument(placed, 1080, 1080);
+
+  assert.equal(applied.outputWidth, 1080);
+  assert.equal(applied.outputHeight, 1080);
+  assert.deepEqual(applied.layers, manual.layers, "a preset is exactly a rescale");
+
+  // An unknown id leaves the document untouched (same reference).
+  assert.equal(applySizePreset(placed, "nope"), placed);
+});
+
+// ---------------------------------------------------------------------------
+// Stickers (Phase 3)
+// ---------------------------------------------------------------------------
+
+test("stickers: the catalogue is unique, drawable and provider-neutral", () => {
+  assert.ok(STICKERS.length >= 6, "at least six stickers ship");
+
+  const ids = STICKERS.map((sticker) => sticker.id);
+  assert.equal(new Set(ids).size, ids.length, "sticker ids are unique");
+
+  for (const sticker of STICKERS) {
+    assert.ok(sticker.name.length > 0, `${sticker.id} has a name`);
+    // Every path is real SVG path data: starts with a moveto, no junk tokens.
+    assert.match(sticker.path, /^M/, `${sticker.id} path starts with M`);
+    assert.doesNotMatch(sticker.path, /[^MLHVCSQTAZ0-9.\- ]/i, `${sticker.id} path is clean`);
+    assert.doesNotMatch(sticker.name, /gemini/i);
+  }
+});
+
+test("stickers: lookup, kind detection and labels work off the shape layer", () => {
+  assert.ok(getSticker("star"), "star resolves");
+  assert.equal(getSticker("rectangle"), null, "a classic shape is not a sticker");
+
+  assert.equal(isStickerId("heart"), true);
+  assert.equal(isStickerId("ellipse"), false);
+
+  assert.equal(shapeLabel("star"), "Star");
+  assert.equal(shapeLabel("bolt"), "Bolt");
+  assert.equal(shapeLabel("triangle"), "Triangle", "classic shapes keep their labels");
+});
+
+test("stickers: adding one yields a centred, square shape layer", () => {
+  const doc = createDocument(1600, 900);
+  const promisedId = newLayerId(doc);
+  const withSticker = addShapeLayer(doc, "star");
+  const layer = withSticker.layers[0]!;
+
+  assert.equal(layer.id, promisedId);
+  assert.equal(layer.kind, "shape");
+  assert.equal(layer.name, "Star");
+  assert.equal(layer.width, layer.height, "stickers are square");
+  assert.equal(layer.width, 400, "35% of 1600, capped at 400");
+  assert.equal(layer.x, Math.round((1600 - layer.width) / 2));
+  assert.equal(layer.y, Math.round((900 - layer.height) / 2));
+  assert.equal(layer.shape.shape, "star");
+  assert.equal(layer.shape.fill, "#7c6bff");
+});
+
+// ---------------------------------------------------------------------------
+// Text shadow (Phase 3)
+// ---------------------------------------------------------------------------
+
+test("shadow: new text has none; enabling one uses the documented default", () => {
+  const doc = addTextLayer(createDocument(800, 600));
+  const id = doc.layers[0]!.id;
+  const layer = doc.layers[0]!;
+  assert.equal(layer.kind, "text");
+  if (layer.kind !== "text") throw new Error("expected a text layer");
+  assert.equal(layer.text.shadow, null, "text starts flat");
+
+  const enabled = updateLayer(doc, id, { text: { shadow: { ...DEFAULT_TEXT_SHADOW } } });
+  const enabledLayer = enabled.layers[0]!;
+  if (enabledLayer.kind !== "text") throw new Error("expected a text layer");
+  assert.deepEqual(enabledLayer.text.shadow, {
+    color: "#000000",
+    blur: 8,
+    x: 0,
+    y: 3,
+  });
+});
+
+test("shadow: partial patches merge field-by-field over the current value", () => {
+  const doc = addTextLayer(createDocument(800, 600));
+  const id = doc.layers[0]!.id;
+
+  const coloured = updateLayer(doc, id, { text: { shadow: { color: "#ff0000" } } });
+  const blurred = updateLayer(coloured, id, { text: { shadow: { blur: 20 } } });
+  const layer = blurred.layers[0]!;
+  if (layer.kind !== "text") throw new Error("expected a text layer");
+
+  assert.equal(layer.text.shadow?.color, "#ff0000", "the earlier colour survives");
+  assert.equal(layer.text.shadow?.blur, 20);
+  assert.equal(layer.text.shadow?.x, DEFAULT_TEXT_SHADOW.x, "untouched fields keep defaults");
+
+  // Moving only X never disturbs colour or blur.
+  const moved = updateLayer(blurred, id, { text: { shadow: { x: -12 } } });
+  const movedLayer = moved.layers[0]!;
+  if (movedLayer.kind !== "text") throw new Error("expected a text layer");
+  assert.equal(movedLayer.text.shadow?.x, -12);
+  assert.equal(movedLayer.text.shadow?.color, "#ff0000");
+  assert.equal(movedLayer.text.shadow?.blur, 20);
+});
+
+test("shadow: values clamp to the slider bounds, junk falls back, null clears", () => {
+  const doc = addTextLayer(createDocument(800, 600));
+  const id = doc.layers[0]!.id;
+
+  const clamped = updateLayer(doc, id, {
+    text: { shadow: { blur: 9999, x: -9999, y: 9999 } },
+  });
+  const clampedLayer = clamped.layers[0]!;
+  if (clampedLayer.kind !== "text") throw new Error("expected a text layer");
+  assert.equal(clampedLayer.text.shadow?.blur, MAX_SHADOW_BLUR);
+  assert.equal(clampedLayer.text.shadow?.x, MIN_SHADOW_OFFSET);
+  assert.equal(clampedLayer.text.shadow?.y, MAX_SHADOW_OFFSET);
+
+  // Negative blur floors at the minimum rather than going invalid.
+  const floored = updateLayer(doc, id, { text: { shadow: { blur: -5 } } });
+  const flooredLayer = floored.layers[0]!;
+  if (flooredLayer.kind !== "text") throw new Error("expected a text layer");
+  assert.equal(flooredLayer.text.shadow?.blur, MIN_SHADOW_BLUR);
+
+  // An unparseable number keeps the current value, never NaN.
+  const junk = updateLayer(clamped, id, { text: { shadow: { blur: Number.NaN } } });
+  const junkLayer = junk.layers[0]!;
+  if (junkLayer.kind !== "text") throw new Error("expected a text layer");
+  assert.equal(junkLayer.text.shadow?.blur, MAX_SHADOW_BLUR);
+
+  // A shadow patch aimed at a shape layer never fabricates text content.
+  const shaped = addShapeLayer(createDocument(400, 300), "rectangle");
+  const shapeId = shaped.layers[0]!.id;
+  const ignored = updateLayer(shaped, shapeId, { text: { shadow: { blur: 10 } } });
+  const ignoredLayer = ignored.layers[0]!;
+  assert.equal(ignoredLayer.kind, "shape");
+  if (ignoredLayer.kind === "shape") {
+    assert.equal("text" in ignoredLayer, false, "no text content is invented on a shape");
+    assert.equal(ignoredLayer.shape.shape, "rectangle");
+  }
+
+  // null turns the shadow off.
+  const cleared = updateLayer(doc, id, { text: { shadow: null } });
+  const clearedLayer = cleared.layers[0]!;
+  if (clearedLayer.kind !== "text") throw new Error("expected a text layer");
+  assert.equal(clearedLayer.text.shadow, null);
+});
+
+// ---------------------------------------------------------------------------
+// Collage (Phase 3)
+// ---------------------------------------------------------------------------
+
+test("collage: layouts declare their slot counts", () => {
+  assert.deepEqual(
+    COLLAGE_LAYOUTS.map((layout) => [layout.id, collageSlotCount(layout.id)]),
+    [
+      ["2", 2],
+      ["3", 3],
+      ["4", 4],
+    ],
+  );
+});
+
+test("collage: slot rects tile the square exactly, with gap respected", () => {
+  for (const layout of ["2", "3", "4"] as const) {
+    for (const gap of [0, 12, 64]) {
+      const rects = collageSlotRects(layout, COLLAGE_SIZE, COLLAGE_SIZE, gap);
+      assert.equal(rects.length, collageSlotCount(layout), `${layout}/${gap} slot count`);
+
+      // Every rect stays inside the canvas.
+      for (const rect of rects) {
+        assert.ok(rect.x >= 0 && rect.y >= 0, `${layout}/${gap} non-negative origin`);
+        assert.ok(rect.width > 0 && rect.height > 0, `${layout}/${gap} positive size`);
+        assert.ok(rect.x + rect.width <= COLLAGE_SIZE, `${layout}/${gap} right edge inside`);
+        assert.ok(rect.y + rect.height <= COLLAGE_SIZE, `${layout}/${gap} bottom edge inside`);
+      }
+
+      // No two rects overlap: for each pair, they are separated on X or Y.
+      for (let a = 0; a < rects.length; a += 1) {
+        for (let b = a + 1; b < rects.length; b += 1) {
+          const ra = rects[a]!;
+          const rb = rects[b]!;
+          const overlapX = ra.x < rb.x + rb.width && rb.x < ra.x + ra.width;
+          const overlapY = ra.y < rb.y + rb.height && rb.y < ra.y + ra.height;
+          assert.ok(!(overlapX && overlapY), `${layout}/${gap} rects ${a} and ${b} do not overlap`);
+        }
+      }
+
+      // Covered area plus gaps accounts for the whole square (within rounding).
+      const covered = rects.reduce((sum, rect) => sum + rect.width * rect.height, 0);
+      const gapArea = COLLAGE_SIZE * COLLAGE_SIZE - covered;
+      const maxGapArea = (rects.length + 2) * COLLAGE_SIZE * gap;
+      assert.ok(gapArea >= 0, `${layout}/${gap} no negative gap`);
+      assert.ok(gapArea <= maxGapArea, `${layout}/${gap} gap stays small`);
+    }
+  }
+});
+
+test("collage: a wider gap always shrinks total photo area", () => {
+  const tight = collageSlotRects("4", COLLAGE_SIZE, COLLAGE_SIZE, 0);
+  const loose = collageSlotRects("4", COLLAGE_SIZE, COLLAGE_SIZE, 40);
+
+  const area = (rects: { width: number; height: number }[]) =>
+    rects.reduce((sum, rect) => sum + rect.width * rect.height, 0);
+
+  assert.ok(area(loose) < area(tight), "more spacing means less photo");
+});
+
+test("collage: coverRect centre-crops a photo to fill its slot", () => {
+  // A wide photo in a square slot loses its sides, keeping full height.
+  const wide = coverRect({ width: 400, height: 200 }, { width: 100, height: 100 });
+  assert.equal(wide.height, 200, "full source height is used");
+  assert.equal(wide.width, 200, "width is trimmed to a square");
+  assert.equal(wide.x, 100, "the crop is centred horizontally");
+  assert.equal(wide.y, 0);
+
+  // A tall photo in a wide slot loses its top and bottom, keeping full width.
+  const tall = coverRect({ width: 200, height: 400 }, { width: 100, height: 50 });
+  assert.equal(tall.width, 200, "full source width is used");
+  assert.equal(tall.height, 100, "height trimmed to the 2:1 slot");
+  assert.equal(tall.y, 150, "the crop is centred vertically");
+
+  // A photo already matching the slot goes in whole.
+  const square = coverRect({ width: 300, height: 300 }, { width: 100, height: 100 });
+  assert.deepEqual(square, { x: 0, y: 0, width: 300, height: 300 });
+
+  // Degenerate sizes never divide by zero or return a negative box.
+  const tiny = coverRect({ width: 0, height: 0 }, { width: 0, height: 0 });
+  assert.ok(tiny.width > 0 && tiny.height > 0);
+  assert.ok(tiny.x >= 0 && tiny.y >= 0);
 });
