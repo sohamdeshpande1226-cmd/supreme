@@ -4,15 +4,16 @@ import { GearIcon, MenuIcon, MoonIcon, PlusIcon, SunIcon } from "@/components/ic
 import { LogoMenu } from "@/components/brand/LogoMenu";
 import type { ThemeId } from "@/lib/settings";
 import { cn } from "@/lib/utils";
-import { ModelSelector } from "./ModelSelector";
 
 interface AppHeaderProps {
   onOpenSidebar: () => void;
   onOpenPlugins: () => void;
   onOpenSettings: () => void;
   settingsButtonRef: React.RefObject<HTMLButtonElement | null>;
-  model: string;
-  onModelChange: (modelId: string) => void;
+  /** The sidebar toggle; the drawer refocuses it when it closes. */
+  sidebarButtonRef: React.RefObject<HTMLButtonElement | null>;
+  /** The logo menu button; the Creator Studio refocuses it when it closes. */
+  studioButtonRef: React.RefObject<HTMLButtonElement | null>;
   theme: ThemeId;
   onToggleTheme: () => void;
   /** Opens the Creator Studio dashboard from the header logo menu. */
@@ -23,16 +24,16 @@ interface AppHeaderProps {
  * Compact top bar.
  *
  * Left: a circular menu button and the plugins button.
- * Right: the model selector, the theme and settings controls, and the
- * supplied Supreme AI mark, which is also the menu button.
+ * Right: the theme and settings controls, and the supplied Supreme AI mark,
+ * which is also the menu button.
  */
 export function AppHeader({
   onOpenSidebar,
   onOpenPlugins,
   onOpenSettings,
   settingsButtonRef,
-  model,
-  onModelChange,
+  sidebarButtonRef,
+  studioButtonRef,
   theme,
   onToggleTheme,
   onOpenCreatorStudio,
@@ -41,31 +42,38 @@ export function AppHeader({
     <header className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2.5 sm:px-4">
       {/* Circular menu button, as in the reference drawing. */}
       <button
+        ref={sidebarButtonRef}
         type="button"
         onClick={onOpenSidebar}
         aria-label="Open sidebar"
         title="Open sidebar"
-        className="flex size-9 shrink-0 items-center justify-center rounded-full border border-line bg-surface/70 text-ink transition-colors hover:border-line-strong hover:bg-elevated active:scale-95"
+        className="flex size-10 shrink-0 items-center justify-center rounded-full border border-line bg-surface/70 text-ink transition-colors hover:border-line-strong hover:bg-elevated active:scale-95"
       >
         <MenuIcon width={17} height={17} />
       </button>
 
+      {/*
+        The label is the only part that hides on the narrowest phones
+        (below 375px), where the full bar would push the avatar past the
+        right edge; the button stays, reachable by its aria-label, and the
+        sidebar carries no second copy of this action.
+      */}
       <button
         type="button"
         onClick={onOpenPlugins}
+        aria-label="Get Plugins"
+        title="Get Plugins"
         className={cn(
-          "flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface/70 px-3 py-1.5",
+          "flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface/70 px-3 py-2.5",
           "text-[13px] font-medium text-ink transition-colors",
           "hover:border-line-strong hover:bg-elevated active:scale-95",
         )}
       >
-        <PlusIcon width={15} height={15} />
-        <span>Get Plugins</span>
+        <PlusIcon width={15} height={15} className="shrink-0" />
+        <span className="max-[374px]:hidden">Get Plugins</span>
       </button>
 
       <div className="flex-1" />
-
-      <ModelSelector value={model} onChange={onModelChange} />
 
       {/* Theme and settings are also in the sidebar, so they are hidden on the
           narrowest screens to keep the bar uncluttered. */}
@@ -74,7 +82,7 @@ export function AppHeader({
         onClick={onToggleTheme}
         aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
         title={theme === "dark" ? "Light theme" : "Dark theme"}
-        className="hidden size-9 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-elevated hover:text-ink sm:flex"
+        className="hidden size-10 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-elevated hover:text-ink sm:flex"
       >
         {theme === "dark" ? <SunIcon width={17} height={17} /> : <MoonIcon width={17} height={17} />}
       </button>
@@ -85,7 +93,7 @@ export function AppHeader({
         onClick={onOpenSettings}
         aria-label="Open settings"
         title="Settings"
-        className="hidden size-9 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-elevated hover:text-ink sm:flex"
+        className="hidden size-10 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-elevated hover:text-ink sm:flex"
       >
         <GearIcon width={17} height={17} />
       </button>
@@ -93,7 +101,11 @@ export function AppHeader({
       {/* Supplied Supreme AI mark, in the top-right corner on every screen
           size. It is a menu button, so unlike the controls above it it never
           hides on a narrow display. */}
-      <LogoMenu theme={theme} onOpenCreatorStudio={onOpenCreatorStudio} />
+      <LogoMenu
+        theme={theme}
+        onOpenCreatorStudio={onOpenCreatorStudio}
+        buttonRef={studioButtonRef}
+      />
     </header>
   );
 }

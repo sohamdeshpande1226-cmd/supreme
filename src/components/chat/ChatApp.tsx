@@ -72,6 +72,10 @@ export function ChatApp() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
+  /** Hamburger in the header: the drawer's focus target when it closes. */
+  const sidebarButtonRef = useRef<HTMLButtonElement>(null);
+  /** Logo menu button: the studio's focus target when it closes. */
+  const studioButtonRef = useRef<HTMLButtonElement>(null);
   const copyTimerRef = useRef<number | null>(null);
   /** Lets the composer's stop button cancel a reply that is in flight. */
   const abortRef = useRef<AbortController | null>(null);
@@ -170,6 +174,28 @@ export function ChatApp() {
     element.scrollTop = element.scrollHeight;
   }, [activeChat?.messages.length, isGenerating]);
 
+  /*
+   * Focus restoration for the Creator Studio (Task 27).
+   *
+   * The studio takes focus when it opens; when it closes, focus goes back
+   * to the logo menu button that opened it. This runs in an effect rather
+   * than in the close handler because the header column is `inert` while
+   * the studio is open - focus cannot move into it until after the close
+   * has been committed to the DOM. The `was open` flag keeps the very first
+   * render (studio never opened) from stealing focus on page load.
+   */
+  const studioWasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (isCreatorStudioOpen) {
+      studioWasOpenRef.current = true;
+      return;
+    }
+    if (!studioWasOpenRef.current) return;
+    studioWasOpenRef.current = false;
+    studioButtonRef.current?.focus();
+  }, [isCreatorStudioOpen]);
+
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
@@ -214,10 +240,6 @@ export function ChatApp() {
 
   function handleToggleTheme() {
     updateSettings({ theme: settings.theme === "dark" ? "light" : "dark" });
-  }
-
-  function handleModelChange(modelId: string) {
-    updateSettings({ model: modelId });
   }
 
   /**
@@ -311,7 +333,6 @@ export function ChatApp() {
               const { reply } = await requestAssistantReply(
                 previous,
                 attachment,
-                settings.model,
                 controller.signal,
               );
               return reply;
@@ -327,7 +348,6 @@ export function ChatApp() {
               const { reply } = await requestAssistantReply(
                 previous,
                 attachment,
-                settings.model,
                 controller.signal,
               );
               return reply;
@@ -339,7 +359,6 @@ export function ChatApp() {
           const { reply } = await requestAssistantReply(
             history,
             attachment,
-            settings.model,
             controller.signal,
           );
           appendMessage(chatId, reply);
@@ -359,7 +378,7 @@ export function ChatApp() {
         setGenerating(false);
       }
     },
-    [settings.model],
+    [],
   );
 
   async function handleSend(attachment: AttachmentUpload | null) {
@@ -491,6 +510,8 @@ export function ChatApp() {
         isOpen={isSidebarOpen}
         isCollapsed={settings.sidebarCollapsed}
         theme={settings.theme}
+        triggerRef={sidebarButtonRef}
+        forceInert={isCreatorStudioOpen}
         onClose={() => setSidebarOpen(false)}
         onToggleCollapse={handleToggleCollapse}
         onOpenSettings={handleOpenSettings}
@@ -501,7 +522,13 @@ export function ChatApp() {
         onSearchChange={setSearchQuery}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      {/*
+        While the Creator Studio dialog is open this whole column - header,
+        conversation and composer - is inert: background content must not
+        answer Tab or clicks under an aria-modal dialog. The studio itself
+        renders as a sibling, so it stays interactive.
+      */}
+      <div className="flex min-w-0 flex-1 flex-col" inert={isCreatorStudioOpen}>
         <AppHeader
           onOpenSidebar={() => {
             // On a wide screen the sidebar can be collapsed, which the menu
@@ -515,8 +542,8 @@ export function ChatApp() {
           onOpenPlugins={() => setPluginsOpen(true)}
           onOpenSettings={handleOpenSettings}
           settingsButtonRef={settingsButtonRef}
-          model={settings.model}
-          onModelChange={handleModelChange}
+          sidebarButtonRef={sidebarButtonRef}
+          studioButtonRef={studioButtonRef}
           theme={settings.theme}
           onToggleTheme={handleToggleTheme}
           onOpenCreatorStudio={() => setCreatorStudioOpen(true)}
@@ -646,7 +673,6 @@ export function ChatApp() {
         isOpen={isCreatorStudioOpen}
         onClose={() => setCreatorStudioOpen(false)}
         theme={settings.theme}
-        model={settings.model}
       />
     </div>
   );

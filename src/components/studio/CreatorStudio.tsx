@@ -10,14 +10,13 @@ import { ContentWriter } from "./ContentWriter";
 import { ThumbnailMaker } from "./ThumbnailMaker";
 import { VideoAnalyzer } from "./VideoAnalyzer";
 import { PhotoStudio } from "./PhotoStudio";
+import { SocialScheduler } from "./SocialScheduler";
 
 interface CreatorStudioProps {
   isOpen: boolean;
   onClose: () => void;
   /** Chooses the logo colourway that stays legible in the active theme. */
   theme: ThemeId;
-  /** Model picked in the header, forwarded to the one tool that really writes. */
-  model?: string;
 }
 
 /**
@@ -29,14 +28,14 @@ interface CreatorStudioProps {
  * is always the same control.
  *
  * Most tools are interface only: each panel states plainly what is missing
- * and what it would take to build it. Four exceptions actually work - the AI
- * Content Writer, the AI Thumbnail Maker and the Video Analyzer talk to the
- * same backend as chat, while the Photo Studio edits locally on a canvas
- * without sending anything anywhere - and their cards are badge-marked
- * "Live" rather than "Preview".
+ * and what it would take to build it. The Photo Studio genuinely works - it
+ * edits locally on a canvas without sending anything anywhere. The three AI
+ * tools keep their full UI, but their AI backend has been removed, so they
+ * report that AI is temporarily unavailable rather than faking output.
  */
-export function CreatorStudio({ isOpen, onClose, theme, model }: CreatorStudioProps) {
+export function CreatorStudio({ isOpen, onClose, theme }: CreatorStudioProps) {
   const [activeToolId, setActiveToolId] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
 
   const activeTool = CREATOR_TOOLS.find((tool) => tool.id === activeToolId) ?? null;
@@ -54,13 +53,85 @@ export function CreatorStudio({ isOpen, onClose, theme, model }: CreatorStudioPr
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (event.key !== "Escape") return;
-    // Inside a tool, Escape steps back to the dashboard first; from the
-    // dashboard it leaves the studio. One key, no trap.
-    if (activeToolId) {
-      setActiveToolId(null);
-    } else {
-      onClose();
+    if (event.key === "Escape") {
+      // Keep Escape from reaching listeners on document: the app shell's
+      // drawer and menus are inert or closed behind this dialog, and none
+      // of them should react to a key pressed inside it.
+      event.stopPropagation();
+      // Inside a tool, Escape steps back to the dashboard first; from the
+      // dashboard it leaves the studio. One key, no trap.
+      if (activeToolId) {
+        setActiveToolId(null);
+      } else {
+        onClose();
+      }
+      return;
+    }
+
+    if (event.key !== "Tab") return;
+
+    /*
+     * Focus trap (Task 27): Tab and Shift+Tab cycle through the dialog's
+     * own visible controls and can never land on the page behind it.
+     * `aria-modal` alone does not enforce this in browsers - the inert
+     * background helps, but the trap is what makes the boundary real even
+     * if focus somehow sits outside (it is pulled back to the first or
+     * last control, depending on direction).
+     */
+    const root = dialogRef.current;
+    if (!root) return;
+
+    const focusables = Array.from(
+      root.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((element) => element.getClientRects().length > 0);
+
+    if (focusables.length === 0) {
+      event.preventDefault();
+      return;
+    }
+
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    const inside = active instanceof HTMLElement && root.contains(active);
+
+    if (!inside) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+      return;
+    }
+
+    const index = focusables.indexOf(active);
+    if (index === -1) {
+      /*
+       * Focus sits on a programmatically-focusable node (the view
+       * container). The natural direction is only blocked when nothing in
+       * that direction exists inside the dialog - then wrap; otherwise let
+       * the browser take the next control, which is inside by definition.
+       */
+      const follows = focusables.some(
+        (element) =>
+          Boolean(active.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING),
+      );
+      const precedes = focusables.some(
+        (element) =>
+          Boolean(active.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_PRECEDING),
+      );
+      if (event.shiftKey ? !precedes : !follows) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+      return;
+    }
+
+    if (event.shiftKey && index === 0) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && index === focusables.length - 1) {
+      event.preventDefault();
+      first.focus();
     }
   }
 
@@ -68,20 +139,29 @@ export function CreatorStudio({ isOpen, onClose, theme, model }: CreatorStudioPr
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label="Creator Studio"
+      onKeyDown={handleKeyDown}
       className="fixed inset-0 z-50 flex flex-col bg-canvas text-ink"
     >
-      <header className="grid shrink-0 grid-cols-3 items-center gap-2 border-b border-line px-3 py-3 sm:px-5">
-        <div className="flex justify-start">
+      {/*
+        The grid's side tracks hug their content and only the centre takes
+        the slack, so the title keeps its full width on a 320px phone
+        instead of being squeezed by equal thirds. `min-w-10` mirrors the
+        close button's width when the back button is absent, keeping the
+        title optically centred on the dashboard.
+      */}
+      <header className="grid shrink-0 grid-cols-[auto_1fr_auto] items-center gap-2 border-b border-line px-3 py-3 sm:px-5">
+        <div className="flex min-w-10 justify-start">
           {activeTool && (
             <button
               type="button"
               onClick={() => setActiveToolId(null)}
               aria-label="Back to Creator Studio"
               title="Back to Creator Studio"
-              className="flex items-center gap-1.5 rounded-full border border-line bg-surface/70 px-3 py-1.5 text-[13px] font-medium text-ink transition-colors hover:border-line-strong hover:bg-elevated active:scale-95"
+              className="flex items-center gap-1.5 rounded-full border border-line bg-surface/70 px-3 py-2.5 text-[13px] font-medium text-ink transition-colors hover:border-line-strong hover:bg-elevated active:scale-95"
             >
               <ArrowLeftIcon width={16} height={16} className="shrink-0" />
               <span className="hidden sm:inline">Creator Studio</span>
@@ -102,7 +182,7 @@ export function CreatorStudio({ isOpen, onClose, theme, model }: CreatorStudioPr
             onClick={handleClose}
             aria-label="Close Creator Studio"
             title="Back to chat"
-            className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-elevated hover:text-ink active:scale-95"
+            className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-elevated hover:text-ink active:scale-95"
           >
             <CloseIcon width={17} height={17} />
           </button>
@@ -113,14 +193,13 @@ export function CreatorStudio({ isOpen, onClose, theme, model }: CreatorStudioPr
         key={viewKey}
         ref={viewRef}
         tabIndex={-1}
-        onKeyDown={handleKeyDown}
         className="flex-1 overflow-y-auto outline-none"
       >
         {activeTool ? (
           activeTool.id === "content-writer" ? (
             // Wired to the backend; every other card still opens the honest
             // "not connected" preview below.
-            <ContentWriter model={model} onBack={() => setActiveToolId(null)} />
+            <ContentWriter onBack={() => setActiveToolId(null)} />
           ) : activeTool.id === "thumbnail-maker" ? (
             // Also wired: requests real images server-side and reports the
             // account's image-generation restriction instead of faking output.
@@ -135,6 +214,12 @@ export function CreatorStudio({ isOpen, onClose, theme, model }: CreatorStudioPr
             // tab - photoLogic/photoEditor do the maths, the canvas draws
             // it, and exports come straight from the same paint path.
             <PhotoStudio onBack={() => setActiveToolId(null)} />
+          ) : activeTool.id === "social-media-scheduler" ? (
+            // Wired to the real scheduler APIs: accounts, scheduling,
+            // editing, deleting and per-post logs all hit the database.
+            // Publishing still needs the server's cron endpoint called,
+            // and the panel states that plainly instead of implying it.
+            <SocialScheduler onBack={() => setActiveToolId(null)} />
           ) : (
             <ToolPanel tool={activeTool} onBack={() => setActiveToolId(null)} />
           )
@@ -217,7 +302,11 @@ function ToolCard({ tool, onSelect }: { tool: CreatorTool; onSelect: (id: string
           className={cn(
             "rounded-full border px-2 py-0.5 text-[10px] font-medium tracking-wider uppercase",
             tool.isLive
-              ? "border-accent/40 bg-accent/10 text-accent"
+              ? // text-ink, not text-accent: the accent on a 10%-tinted badge
+                // measures 4.41:1 on the card (3.46:1 in the light theme) and
+                // fails WCAG AA. Ink clears 4.5:1 in both themes while the
+                // accent still shows in the border and tint.
+                "border-accent/40 bg-accent/10 text-ink"
               : "border-line bg-elevated text-muted",
           )}
         >

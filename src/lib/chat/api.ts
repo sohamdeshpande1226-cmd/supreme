@@ -2,7 +2,8 @@
  * Browser-side caller for our own backend endpoint.
  *
  * IMPORTANT: this file runs in the browser and must never contain the API key.
- * It only knows the URL /api/chat. The key is added on the server.
+ * It only knows the URL /api/chat. The key is added on the server if a
+ * provider is ever connected again.
  */
 
 import type { ChatMessage } from "./types";
@@ -33,7 +34,6 @@ const REQUEST_TIMEOUT_MS = 90_000;
 export async function requestAssistantReply(
   messages: ChatMessage[],
   attachment?: AttachmentUpload | null,
-  model?: string,
   externalSignal?: AbortSignal,
 ): Promise<ChatApiResult> {
   const controller = new AbortController();
@@ -68,8 +68,6 @@ export async function requestAssistantReply(
           content: message.content,
         })),
         ...(attachment ? { attachment } : {}),
-        // The server re-checks this against its allowlist.
-        ...(model ? { model } : {}),
       }),
     });
   } catch (error) {

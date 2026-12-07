@@ -8,8 +8,6 @@
  * values can be read during rendering without breaking server rendering.
  */
 
-import { DEFAULT_MODEL_ID, isSupportedModel } from "@/lib/ai/models";
-
 export const ACCENTS = [
   { id: "violet", label: "Violet", hex: "#7c6bff" },
   { id: "cyan", label: "Cyan", hex: "#22d3ee" },
@@ -24,8 +22,6 @@ export type ThemeId = "dark" | "light";
 export interface Settings {
   accent: AccentId;
   theme: ThemeId;
-  /** Model id from the allowlist in src/lib/ai/models.ts. */
-  model: string;
   reduceMotion: boolean;
   sidebarCollapsed: boolean;
   /** BCP-47 code for speech to text, or "auto". */
@@ -37,7 +33,6 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   accent: "violet",
   theme: "dark",
-  model: DEFAULT_MODEL_ID,
   reduceMotion: false,
   sidebarCollapsed: false,
   speechInputLanguage: "auto",
@@ -63,11 +58,6 @@ function normalise(value: unknown): Settings {
   return {
     accent: isAccentId(raw.accent) ? raw.accent : DEFAULT_SETTINGS.accent,
     theme: raw.theme === "light" ? "light" : DEFAULT_SETTINGS.theme,
-    // Guards against a model that was removed from the allowlist later on.
-    model:
-      typeof raw.model === "string" && isSupportedModel(raw.model)
-        ? raw.model
-        : DEFAULT_SETTINGS.model,
     reduceMotion:
       typeof raw.reduceMotion === "boolean"
         ? raw.reduceMotion

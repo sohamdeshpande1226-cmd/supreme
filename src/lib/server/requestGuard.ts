@@ -282,6 +282,30 @@ export function createRateLimiter(options: {
   return { check, reset, size: () => clients.size };
 }
 
+/**
+ * The standard 429 header set for a rate-limit decision: X-RateLimit-*
+ * plus Retry-After, so clients, browsers and proxies know when retrying
+ * can succeed. Shared by every route that answers 429 from a
+ * createRateLimiter decision (the OAuth routes carry their own builder
+ * for historical reasons; chat keeps a local copy of the same shape).
+ *
+ * `nowMs` is injectable so tests can pin the Retry-After maths instead
+ * of sleeping.
+ */
+export function rateLimitHeaders(
+  decision: { limit: number; remaining: number; resetAt: number },
+  nowMs: number = Date.now(),
+): Record<string, string> {
+  const retryAfterSeconds = Math.max(1, Math.ceil((decision.resetAt - nowMs) / 1000));
+
+  return {
+    "X-RateLimit-Limit": String(decision.limit),
+    "X-RateLimit-Remaining": String(Math.max(0, decision.remaining)),
+    "X-RateLimit-Reset": String(Math.ceil(decision.resetAt / 1000)),
+    "Retry-After": String(retryAfterSeconds),
+  };
+}
+
 /** Reads configuration from the environment, with safe defaults. */
 export function loadGuardConfig(env: Record<string, string | undefined>): GuardConfig {
   const parseLimit = (raw: string | undefined, fallback: number): number => {

@@ -31,8 +31,6 @@ import {
 } from "./contentWriterLogic";
 
 interface ContentWriterProps {
-  /** Model chosen in the header. The server re-checks it against its allowlist. */
-  model?: string;
   onBack: () => void;
 }
 
@@ -111,7 +109,7 @@ function legacyCopy(text: string): boolean {
  * fabricates output - if the request fails, the previous result stays on
  * screen and an error with a Retry button is shown instead.
  */
-export function ContentWriter({ model, onBack }: ContentWriterProps) {
+export function ContentWriter({ onBack }: ContentWriterProps) {
   const [mode, setMode] = useState<Mode>("generate");
   const [options, setOptions] = useState<WriterOptions>(DEFAULT_OPTIONS);
   const [topic, setTopic] = useState("");
@@ -170,7 +168,7 @@ export function ContentWriter({ model, onBack }: ContentWriterProps) {
     setLastAction(kind);
 
     try {
-      const { reply } = await requestAssistantReply(messages, null, model, controller.signal);
+      const { reply } = await requestAssistantReply(messages, null, controller.signal);
 
       setOutput(reply.content);
       setHistory(messages);

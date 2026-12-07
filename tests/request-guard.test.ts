@@ -6,7 +6,7 @@
  *
  *   npm test
  *
- * These cover the decision logic only. They never call Gemini, so they are
+ * These cover the decision logic only. They never call an AI provider, so they are
  * fast, free, and safe to run as often as you like.
  */
 

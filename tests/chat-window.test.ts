@@ -11,7 +11,7 @@
  * These tests cover the window itself plus its interplay with the retry and
  * regenerate plans from integrity.ts.
  *
- * Runs on Node's built-in test runner - no framework, no DOM, no Gemini.
+ * Runs on Node's built-in test runner - no framework, no DOM, no AI provider.
  */
 
 import assert from "node:assert/strict";

@@ -22,6 +22,16 @@ interface SidebarProps {
   isCollapsed: boolean;
   /** Picks the logo colourway that stays legible in the active theme. */
   theme: ThemeId;
+  /**
+   * The header's "Open sidebar" button. Closing the drawer with focus
+   * inside it hands focus back here instead of dropping it on <body>.
+   */
+  triggerRef: React.RefObject<HTMLButtonElement | null>;
+  /**
+   * True while a full-screen modal (Creator Studio) covers the screen:
+   * the drawer must be inert then, whatever its own open state says.
+   */
+  forceInert?: boolean;
   onClose: () => void;
   onToggleCollapse: () => void;
   onOpenSettings: () => void;
@@ -48,6 +58,8 @@ export function Sidebar({
   isOpen,
   isCollapsed,
   theme,
+  triggerRef,
+  forceInert,
   onClose,
   onToggleCollapse,
   onOpenSettings,
@@ -69,6 +81,37 @@ export function Sidebar({
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
 
   const asideRef = useRef<HTMLElement>(null);
+
+  /**
+   * Whether the layout is at the `lg` breakpoint (1024px, Tailwind's
+   * default), where the drawer stops being an overlay and becomes a docked
+   * column. `inert` has to follow the layout, not just `isOpen`: a closed
+   * drawer below lg is out of the tab order, while the docked column at lg
+   * and up stays fully interactive even though `isOpen` is false there.
+   * Server render assumes the narrow layout, then the effect corrects it on
+   * hydration - the same value both sides, so there is no mismatch.
+   */
+  const [isWide, setIsWide] = useState(false);
+
+  useEffect(() => {
+    const query = window.matchMedia("(min-width: 1024px)");
+    const update = () => setIsWide(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
+  /**
+   * Closes the drawer and, when focus was inside it, hands focus back to
+   * the header button that opened it. Focus that already moved elsewhere
+   * (New Chat focuses the composer) is left alone, and a plain pointer
+   * click on the backdrop never had focus inside to begin with.
+   */
+  function closeDrawer() {
+    const focusWasInside = asideRef.current?.contains(document.activeElement) ?? false;
+    onClose();
+    if (focusWasInside) triggerRef.current?.focus();
+  }
 
   /*
    * Derived, not reset in an effect: a confirmation only means anything while
@@ -96,7 +139,7 @@ export function Sidebar({
     <>
       {/* Mobile backdrop: tap to close the drawer. */}
       <div
-        onClick={onClose}
+        onClick={closeDrawer}
         aria-hidden="true"
         className={cn(
           "fixed inset-0 z-30 bg-black/60 backdrop-blur-sm transition-opacity lg:hidden",
@@ -107,6 +150,21 @@ export function Sidebar({
       <aside
         ref={asideRef}
         aria-label="Chat sidebar"
+        // Closed below lg (and always, while a full-screen modal covers the
+        // drawer): out of the tab order and the accessibility tree, so a
+        // keyboard user can never land on an off-canvas panel. The docked
+        // lg column is never inert.
+        inert={forceInert || (!isOpen && !isWide)}
+        onKeyDown={(event) => {
+          // Escape closes the open drawer. A modal dialog above it
+          // (aria-modal) owns Escape whenever it holds focus, and the
+          // delete-confirmation inside already stops its own Escape from
+          // reaching here.
+          if (event.key !== "Escape" || !isOpen) return;
+          if (document.querySelector('[aria-modal="true"]')) return;
+          event.stopPropagation();
+          closeDrawer();
+        }}
         className={cn(
           "fixed inset-y-0 left-0 z-40 flex w-72 shrink-0 flex-col border-r border-line bg-surface",
           "transition-[transform,width] duration-200 lg:static lg:translate-x-0",
@@ -127,16 +185,16 @@ export function Sidebar({
               type="button"
               onClick={onToggleCollapse}
               aria-label="Collapse sidebar"
-              className="hidden rounded-lg p-1.5 text-muted transition-colors hover:bg-elevated hover:text-ink lg:block"
+              className="hidden size-10 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-ink lg:flex"
             >
               <PanelIcon />
             </button>
 
             <button
               type="button"
-              onClick={onClose}
+              onClick={closeDrawer}
               aria-label="Close menu"
-              className="rounded-lg p-1.5 text-muted transition-colors hover:bg-elevated hover:text-ink lg:hidden"
+              className="flex size-10 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-ink lg:hidden"
             >
               <CloseIcon />
             </button>
@@ -148,7 +206,7 @@ export function Sidebar({
             type="button"
             onClick={() => {
               onNewChat();
-              onClose();
+              closeDrawer();
             }}
             className="flex w-full items-center justify-center gap-2 rounded-xl bg-ink px-4 py-2.5 text-sm font-medium text-canvas transition-opacity hover:opacity-90"
           >
@@ -168,7 +226,7 @@ export function Sidebar({
               onChange={(event) => onSearchChange(event.target.value)}
               placeholder="Search chats"
               aria-label="Search chats"
-              className="w-full rounded-xl border border-line bg-elevated/40 py-2 pr-3 pl-9 text-sm text-ink outline-none transition-colors placeholder:text-muted/90 focus:border-accent/50"
+              className="w-full rounded-xl border border-line bg-elevated/40 py-2.5 pr-3 pl-9 text-sm text-ink outline-none transition-colors placeholder:text-muted/90 focus:border-accent/50"
             />
           </div>
         </div>
@@ -205,7 +263,7 @@ export function Sidebar({
                       type="button"
                       onClick={() => {
                         onSelectChat(chat.id);
-                        onClose();
+                        closeDrawer();
                       }}
                       aria-current={chat.id === activeChatId ? "true" : undefined}
                       className="flex min-w-0 flex-1 items-center gap-2 text-left"
@@ -271,7 +329,7 @@ export function Sidebar({
           <button
             type="button"
             onClick={onOpenSettings}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-sm text-muted transition-colors hover:bg-elevated hover:text-ink"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-2.5 text-sm text-muted transition-colors hover:bg-elevated hover:text-ink"
           >
             <GearIcon width={16} height={16} />
             Settings

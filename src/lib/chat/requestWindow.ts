@@ -2,9 +2,9 @@
  * The request window: which slice of a chat is actually sent to /api/chat.
  *
  * Client-safe and dependency-free (only `import type`, like integrity.ts), so
- * BOTH sides share one definition of "recent window":
+ * BOTH sides can share one definition of "recent window":
  *   - the browser (src/lib/chat/api.ts) trims before every request;
- *   - the server (src/lib/ai/gemini.ts) imports MAX_HISTORY_MESSAGES, so the
+ *   - any server-side AI route can import MAX_HISTORY_MESSAGES, so the
  *     two can never drift apart.
  *
  * Why this exists: the API route rejects any request with more than 40
@@ -18,7 +18,7 @@
 import type { ChatMessage } from "./types";
 
 /**
- * Only the most recent turns are sent to Gemini.
+ * Only the most recent turns are sent to the AI service.
  *
  * Measured on this project (same question, free tier):
  *   0 prior turns  -> ~21 input tokens  -> ~12.8 s average

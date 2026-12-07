@@ -97,30 +97,31 @@ export const CREATOR_TOOLS: readonly CreatorTool[] = [
     id: "social-media-scheduler",
     title: "Social Media Scheduler",
     description:
-      "Schedule posts and prepare content for publishing on supported platforms.",
+      "Connect a Facebook Page, schedule text posts, and follow their publishing status.",
     icon: CalendarIcon,
+    isLive: true,
     notImplemented: [
-      "Posting on a schedule",
-      "Automatic publishing to any platform",
-      "Saved or connected accounts",
+      "Instagram and YouTube - their APIs and consent flows are not wired yet",
+      "Media uploads - only text posts can be scheduled",
+      "Automatic publishing - no external scheduler calls the server's publish endpoint yet",
+      "A confirmed live Facebook post - the flow is tested up to Facebook's own error responses, but no real post has been made",
     ],
     needs:
-      "Platform integrations and OAuth authorisation. Nothing is sent anywhere without you, so no schedule can run.",
+      "Your Facebook consent through the app (Meta keeps un-reviewed apps in development mode, so only your own account can connect) and an external cron trigger pointed at the server's publish endpoint. Connecting, scheduling, editing, deleting and log reading are live and tested; nothing is published without that trigger.",
   },
   {
     id: "video-analyzer",
     title: "Video Analyzer",
     description:
-      "Analyze uploaded videos and generate summaries and improvement suggestions.",
+      "Analyze uploaded videos and generate summaries and improvement suggestions. Temporarily unavailable while the AI backend is upgraded.",
     icon: ChartIcon,
-    isLive: true,
     notImplemented: [
       "Analysing videos longer than 3 minutes or larger than 20 MB",
       "Exporting timestamps as chapter or caption files",
       "Saving analyses to a project",
     ],
     needs:
-      "Connected: real analysis runs through the same server-side backend as chat, so the key stays on the server. MP4 and WebM clips are accepted; uploaded videos are sent to the AI service for analysis, and files it cannot process are reported plainly instead of ever being faked.",
+      "The full upload and analysis UI is preserved, but the AI backend has been removed for now, so requests return a clear \"temporarily unavailable\" message. No analysis is ever invented.",
   },
   {
     id: "sticker-studio",
@@ -138,27 +139,26 @@ export const CREATOR_TOOLS: readonly CreatorTool[] = [
   {
     id: "thumbnail-maker",
     title: "AI Thumbnail Maker",
-    description: "Design YouTube thumbnails and video covers.",
+    description:
+      "Design YouTube thumbnails and video covers. Temporarily unavailable while the AI backend is upgraded.",
     icon: LayersIcon,
-    isLive: true,
     notImplemented: [
       "Bringing your own photo as the base image",
       "Exact pixel dimensions and multi-size export",
       "Saving thumbnails to a project",
     ],
     needs:
-      "Connected: the tool requests real images through the same server-side backend as chat, so the key stays on the server. Images are only produced when image generation is enabled on the account behind that server (billing turned on); until then the tool reports the service's real restriction instead of ever showing a fake result.",
+      "The prompt and preview UI is preserved, but image generation is temporarily unavailable until a new AI backend is connected. No placeholder or stock image is ever shown in place of a real generation.",
   },
   {
     id: "content-writer",
     title: "AI Content Writer",
     description:
-      "Generate captions, hashtags, scripts, descriptions, and content ideas.",
+      "Generate captions, hashtags, scripts, descriptions, and content ideas. Temporarily unavailable while the AI backend is upgraded.",
     icon: DocumentIcon,
-    isLive: true,
     notImplemented: ["Saving drafts to a project", "Hashtag and caption presets"],
     needs:
-      "Connected: this screen writes through the same backend as chat, so the key stays on the server. Still missing is project storage for drafts and ready-made hashtag/caption presets.",
+      "The full brief and result UI is preserved, but the AI backend has been removed for now, so generating content returns a clear \"temporarily unavailable\" message. Nothing is ever fabricated in its place.",
   },
   {
     id: "creator-workspace",

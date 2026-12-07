@@ -6,7 +6,7 @@
  *
  *   npm test
  *
- * These cover the decision logic only (no DOM, no Gemini, no localStorage),
+ * These cover the decision logic only (no DOM, no AI provider, no localStorage),
  * which is why the rules live in src/lib/chat/integrity.ts.
  */
 
